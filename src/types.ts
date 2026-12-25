@@ -17,7 +17,7 @@ export interface PluginSkill {
   triggers: string[];
 }
 
-/** A slash-command discovered in .claude/commands/ */
+/** A slash-command discovered in .claude/commands/ or commands/ */
 export interface PluginCommand {
   /** Command name without leading slash, e.g. "status" */
   name: string;
@@ -27,7 +27,17 @@ export interface PluginCommand {
   description: string;
 }
 
-/** A hook entry discovered in hooks/ */
+/** A sub-agent discovered in .claude/agents/ or agents/ */
+export interface PluginAgent {
+  /** Agent filename without .md, e.g. "reviewer" */
+  name: string;
+  /** Repo-relative path to the .md file */
+  path: string;
+  /** The frontmatter description, if present */
+  description: string;
+}
+
+/** A file discovered in hooks/: a hook script, or hooks.json (type "unknown") */
 export interface PluginHook {
   /** Hook filename, e.g. "pre-compact-memory-flush.sh" */
   name: string;
@@ -72,6 +82,8 @@ export interface PluginManifest {
   skills: PluginSkill[];
   /** Discovered slash-commands */
   commands: PluginCommand[];
+  /** Discovered sub-agents */
+  agents: PluginAgent[];
   /** Discovered hooks */
   hooks: PluginHook[];
   /** Discovered MCP servers */

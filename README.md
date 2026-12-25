@@ -138,7 +138,7 @@ any-repo/                                   any-repo/.claude-plugin/
 One owned artifact: `src/builder.ts`, the scanner and emitter. It:
 
 1. Reads `skills/*/SKILL.md` and `.claude/skills/*/SKILL.md`: name, description, triggers
-2. Reads `.claude/commands/*.md` and `.claude/agents/*.md`
+2. Reads `commands/*.md` and `agents/*.md`, at the root and under `.claude/`
 3. Reads `hooks/` and `.mcp.json`
 4. Writes `plugin.json` and `marketplace.json` in Claude Code's shape (`src/claude.ts`) and the inventory
 
@@ -159,7 +159,7 @@ optional clean room.
 ## Test
 
 ```bash
-pnpm test     # 43 vitest cases: the energy-fixture build, name rules, the validator, keep-or-replace, the clean room
+pnpm test     # vitest cases: the energy-fixture build, name rules, the validator, keep-or-replace, the clean room
 pnpm eval     # 8 golden repositories; 6 are also checked against claude plugin validate when it is on PATH
 ```
 
@@ -193,7 +193,7 @@ Every project in this fleet is graded on the same 11 harness components and on s
 | Evals | ✅ | evals/run.mjs:1 · .github/workflows/ci.yml:24 |
 | Observability | ✅ | src/run-log.ts:47 (run log) |
 | Sandbox/Infra | ✅ | src/sandbox.ts:58 (E2B microVM) |
-| Self-improvement | ✅ | dsip.json:2 · scripts/field-drift.mjs:1 (honest L2) |
+| Self-improvement | ✅ | dsip.json:2 · scripts/field-drift.mjs:1 |
 
 ✅ real and tested · 🟡 partial, with the reason in the row · ❌ absent
 <!-- fleet:anatomy:end -->

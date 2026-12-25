@@ -9,29 +9,16 @@
 
 1. **Think before coding** — state assumptions; surface tradeoffs; present options.
 2. **Simplicity first** — minimum code; nothing speculative; no single-use abstractions.
-3. **Surgical changes** — touch only what the TODO requires; 0 deletions; match style.
+3. **Surgical changes** — touch only what the task requires; delete nothing unrelated; match style.
 4. **Goal-driven** — a `verify:` per step; loop until verified, not until it compiles.
 
-Verify command: `pnpm build && pnpm test && pnpm eval`
-
-## TODOS protocol
-
-Claim → Work → Close:
-
-1. Mark TODO `in_progress` + `owner: <you>` in the maintainer's work queue (kept outside the public repository).
-2. Do the work.
-3. Run `pnpm build && pnpm test && pnpm eval` — RED blocks commit.
-4. Close TODO with evidence (test output line or artifact path).
-5. Commit with conventional commit + Co-Authored-By trailer.
-
-## Commit convention
-
-`feat(builder):` · `feat(cli):` · `feat(types):` · `test:` · `fix:` · `docs:`
+The task steps, the verify command and the commit prefixes are under "Operating protocol" in AGENTS.md, imported above.
+Commits also carry a Co-Authored-By trailer.
 
 ## In this repository
 
 - **Ground truth:** `pnpm eval` compares plugsmith's verdicts with `claude plugin validate` whenever `claude` is
-  on PATH; a disagreement is a bug in plugsmith, not in Claude Code. A new rule needs a case in `evals/golden.json`.
+  on PATH; on a disagreement, fix plugsmith. The one exception: if Claude Code's own verdict differs between machines, follow the documented rule and set `claude_check` to `skip` with a `claude_check_reason` in the case. A new rule needs a case in `evals/golden.json`.
 - **Hooks:** `.claude/settings.json` runs `hooks/plugin-guard.mjs` after every Write or Edit of a plugin file;
   the Bash logger needs `dist/` (run `pnpm build`).
 - **MCP:** the root `.mcp.json` starts the published server through `npx` (safe for anyone who installs the
@@ -41,6 +28,4 @@ Claim → Work → Close:
 
 ## Reuse (don't rebuild)
 
-- Energy `.claude/rules/karpathy-coding-discipline.md` — the Four Things
-- Darwin's tsconfig.json pattern — same strict settings
 - Armory catalog schema — the manifest.json inventory is designed to feed Armory

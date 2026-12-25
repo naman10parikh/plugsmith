@@ -14,7 +14,7 @@
     "test:watch": "vitest",
     "eval": "node evals/run.mjs",
     "scan": "node dist/src/cli.js",
-    "verify": "pnpm build && pnpm test",
+    "verify": "pnpm build && pnpm test && pnpm eval && node scripts/mcp-smoke.mjs",
     "prepare": "tsc -p tsconfig.json"
   },
   "bin": {

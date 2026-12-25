@@ -63,6 +63,7 @@ function handleBuildPlugin(
       marketplace: result.claude.marketplace,
       skillCount: result.marketplace.skillCount,
       commandCount: result.marketplace.commandCount,
+      agentCount: result.manifest.agents.length,
       hookCount: result.marketplace.hookCount,
       mcpCount: result.marketplace.mcpCount,
       warnings: result.manifest.warnings,

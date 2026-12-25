@@ -84,7 +84,7 @@ if (positional[0] === "validate") {
     console.log(`  name:     ${claude.plugin.name} @ ${claude.plugin.version ?? "unversioned"}`);
     console.log(`  skills:   ${marketplace.skillCount}`);
     console.log(`  commands: ${marketplace.commandCount}`);
-    console.log(`  agents:   ${claude.plugin.agents?.length ?? 0} listed in plugin.json`);
+    console.log(`  agents:   ${manifest.agents.length}`);
     console.log(`  hooks:    ${marketplace.hookCount}`);
     console.log(`  mcp:      ${marketplace.mcpCount}`);
 

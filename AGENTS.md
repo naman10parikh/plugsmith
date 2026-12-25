@@ -7,8 +7,8 @@
 Plugsmith owns the **plugins** part of an agent's harness. It scans any repository's skills, agents, commands,
 hooks and `.mcp.json` and writes the two files Claude Code reads: `.claude-plugin/plugin.json` and a one-plugin
 `.claude-plugin/marketplace.json`, so the repo installs with `/plugin marketplace add <owner>/<repo>` and
-`/plugin install <name>@<name>`. It checks the result the way `claude plugin validate` does (its eval agrees with
-Claude Code case for case), and can prove it in a clean E2B microVM that sees only the files git tracks.
+`/plugin install <name>@<name>`. It checks the result the way `claude plugin validate` does (its eval must match
+Claude Code on every golden case except those marked `claude_check: skip`), and can prove it in a clean E2B microVM that sees only the files git tracks.
 
 ## Tools and how to call them
 
@@ -43,17 +43,19 @@ hooks/           plugin-guard.mjs and hooks.json (the plugin's hooks)
 tests/           vitest suites             evals/   golden.json + run.mjs (agrees with claude plugin validate)
 fixtures/        energy-fixture, a minimal harness repo
 scripts/         mcp-smoke.mjs, field-drift.mjs (the nightly check against Claude Code's docs)
-dsip.json        the self-improvement contract (honest level L2)
+dsip.json        the self-improvement contract
 ```
 
 ## Operating protocol
 
-1. **Claim a TODO** before starting (`in_progress` + owner) in the maintainer's work queue (kept outside the public repository).
+1. **Claim a TODO** before starting (`in_progress` + owner) in the maintainer's work queue (kept outside the public repository). If you were not given the queue, skip this step and do not create one.
 2. **State your assumptions** before writing any code (Karpathy Principle 1).
-3. **Minimum diff** — touch only what the TODO requires. No speculative additions.
-4. **Verify:** `pnpm build && pnpm test && pnpm eval`. RED blocks commit.
-5. **Close the TODO** with evidence (test output or artifact path).
-6. Conventional commit: `feat(builder):`, `feat(cli):`, `fix:`, `docs:`, `test:`.
+3. **Minimum diff** — touch only what the task requires. No speculative additions.
+4. **Verify:** `pnpm build && pnpm test && pnpm eval && node scripts/mcp-smoke.mjs` (run `pnpm install` first in a fresh checkout). Any failure blocks the commit.
+   - Build first: `pnpm test` runs `src/`, but the eval, the MCP smoke test and the CLI run `dist/`, so an old build gives an old answer.
+   - Without `claude` on PATH, `pnpm eval` can pass on plugsmith's own check alone. Set `PLUGSMITH_REQUIRE_CLAUDE=1` to make it fail instead, as CI does.
+5. **Report evidence** (test output or artifact path), and close the TODO if you have the queue.
+6. Conventional commit: `feat(builder):`, `feat(cli):`, `feat(types):`, `fix:`, `docs:`, `test:`.
 
 ## Harness surfaces scanned
 
@@ -64,6 +66,9 @@ dsip.json        the self-improvement contract (honest level L2)
 | Commands | `.claude/commands/*.md`, `commands/` | under `commands` (the key replaces `commands/`) |
 | Hooks | `hooks/hooks.json` | loads by default; warned when hooks live only in `.claude/settings.json` |
 | MCP servers | `.mcp.json` | loads by default; warned when a server runs a relative path or needs secrets |
+
+`manifest.json` lists every surface in this table, plus the scripts in `hooks/`. The "No harness surfaces found" warning means
+the scan found none of them.
 
 ## What plugsmith is NOT
 
@@ -78,3 +83,11 @@ dsip.json        the self-improvement contract (honest level L2)
 - Do not write absolute or home-folder paths into any emitted file; every path is `./`-relative.
 - Do not publish, push or create repositories on anyone's behalf.
 - Do not print or commit keys; E2B reads `E2B_API_KEY` from the environment only.
+
+## Where the harness is
+
+- `.claude/settings.json` wires the hooks: `hooks/plugin-guard.mjs`, the build-run logger, and two guards in `.claude/hooks/`.
+- In Claude Code only, `block-dangerous-commands.cjs` refuses common destructive shell commands and `protect-secrets.cjs` refuses common ways to reach secret files.
+  They match patterns and miss some cases (a plain `git push`, `rm -rf src`, `git checkout .`, a script that reads `.env`). The rules above still apply when a guard stays silent.
+  After changing either, run `node --test .claude/hooks/check-guards.mjs`.
+- `.claude/agents/` holds the two sub-agents and `skills/` the three skills. Both also ship in the plugin.

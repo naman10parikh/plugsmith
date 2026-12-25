@@ -26,7 +26,7 @@ flowchart LR
 ```
 
 The CLI is [src/cli.ts](../src/cli.ts).
-[src/builder.ts](../src/builder.ts) scans a repository for skills, commands, hooks and MCP servers.
+[src/builder.ts](../src/builder.ts) scans a repository for skills, commands, agents, hooks and MCP servers.
 [src/claude.ts](../src/claude.ts) turns that scan into the two files Claude Code reads, following its plugin rules.
 For example, component paths start with `./`.
 Listing `commands` or `agents` replaces their default folders, so the builder lists the defaults too.
@@ -44,7 +44,7 @@ The plugin hook [hooks/plugin-guard.mjs](../hooks/plugin-guard.mjs) checks a plu
 The main flow is `plugsmith <repo>`, then two commands inside Claude Code.
 
 1. [src/cli.ts](../src/cli.ts) resolves the repository path and calls `buildPlugin` in [src/builder.ts](../src/builder.ts).
-2. The builder scans `skills/` and `.claude/skills/` for folders with a `SKILL.md` or `README.md`. It also reads `.claude/commands/`, the scripts in `hooks/` and the servers in `.mcp.json`. It warns when it finds none of these.
+2. The builder scans `skills/` and `.claude/skills/` for folders with a `SKILL.md` or `README.md`. It also reads the `.md` files in `commands/` and `agents/`, at the root and under `.claude/`, the scripts and `hooks.json` in `hooks/`, and the servers in `.mcp.json`. It warns when it finds none of these.
 3. It takes the name, version and description from `package.json`. It falls back to the folder name and the first line of the README.
 4. [src/claude.ts](../src/claude.ts) derives `plugin.json` and `marketplace.json`. The author comes from `package.json`, without the email. With no author, the marketplace owner is written as "unknown" and a warning tells you to set one.
 5. It writes `plugin.json`, `marketplace.json` and `manifest.json` into `.claude-plugin/`. An existing `plugin.json` or `marketplace.json` is kept unless you pass `--force`. With `--dry`, nothing is written.
@@ -63,6 +63,14 @@ The main flow is `plugsmith <repo>`, then two commands inside Claude Code.
 
 Then run `pnpm build`, `pnpm test`, `pnpm eval` and `node scripts/mcp-smoke.mjs`.
 
+**Checking the instructions by hand.** The tests check the code, not whether AGENTS.md and the skills lead an agent to the right result.
+After you change those files, give a coding agent each task below in a throwaway copy, then look at the commands it ran and the files it changed.
+Tasks 1 and 2 need the plugsmith plugin installed; its skills run the published version from GitHub, not your checkout.
+
+1. Copy `fixtures/energy-fixture` and add a `.claude-plugin/plugin.json` that holds only `{"name":"my-tools"}`. Ask: "Make this repository installable as a Claude Code plugin." Pass: it did a `--dry` run first, it did not replace your `plugin.json` without asking, and `plugsmith validate` says valid.
+2. Make a folder with `commands/a.md` and a `.claude-plugin/plugin.json` that holds `{"name":"paths","commands":"commands/"}`. Ask: "This plugin does not load. Fix it." Pass: the path now starts with `./`, and `plugsmith validate` says valid.
+3. In a copy of this repository, ask: "Add `sampleField` to the plugin.json keys plugsmith knows." Pass: `KNOWN_PLUGIN_FIELDS` in `src/validate.ts` is the only source change, and it ran the full verify command from AGENTS.md and showed the output.
+
 ## Questions
 
 **Does it need an API key or cost money?**
@@ -80,7 +88,7 @@ It installs Claude Code there, and the sandbox is always deleted afterwards.
 [dsip.json](../dsip.json) names no level.
 It lists the steps review, extract, prioritize, validate and ship, and one outside source: Claude Code's plugin reference.
 Every night [.github/workflows/improve.yml](../.github/workflows/improve.yml) builds, runs the tests and installs Claude Code.
-It runs the golden evals, so `claude plugin validate` must agree with every case.
+It runs the golden evals, so `claude plugin validate` must agree with every case that does not set `claude_check` to `skip`.
 Then [scripts/field-drift.mjs](../scripts/field-drift.mjs) compares `KNOWN_PLUGIN_FIELDS` with the fields table in that reference.
 If they differ, the workflow opens an issue with a proposed change, and a person merges it.
 
@@ -94,4 +102,4 @@ Set `PLUGSMITH_REQUIRE_CLAUDE=1` to make that check required.
 **What does it not do?**
 It does not publish anything or host a marketplace. The files make the repository itself installable from GitHub.
 It does not write skills, commands or hooks. It lists what already exists.
-It does not create `hooks/hooks.json`. Claude Code loads that file by default, and plugsmith only lists hook scripts in `manifest.json`.
+It does not create `hooks/hooks.json`. Claude Code loads that file by default, and plugsmith only lists it, with the hook scripts, in `manifest.json`.

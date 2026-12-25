@@ -17,6 +17,7 @@ import type {
   MarketplaceEntry,
   PluginSkill,
   PluginCommand,
+  PluginAgent,
   PluginHook,
   PluginMcp,
 } from "./types.js";
@@ -46,10 +47,13 @@ function firstLine(filePath: string): string {
   }
 }
 
-/** Extract the description line from a SKILL.md — looks for a line starting with `>` */
+/** Extract the description of a skill, command or agent: the frontmatter `description`, else a line starting with `>`, else the first line. */
 function extractSkillDescription(skillMd: string): string {
   try {
     const content = fs.readFileSync(skillMd, "utf-8");
+    const frontmatter = content.match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] ?? "";
+    const described = frontmatter.match(/^description:[ \t]*([^\s>|].*)$/m)?.[1]?.trim().replace(/^(["'])(.*)\1$/, "$2");
+    if (described) return described;
     for (const line of content.split("\n")) {
       const m = line.match(/^>\s*(.+)/);
       if (m?.[1]) return m[1].trim();
@@ -168,31 +172,31 @@ function scanSkillDir(
   return skills;
 }
 
-function scanCommands(
+/** Commands and agents are both .md files directly inside a folder, at the root or under .claude/. */
+function scanMarkdown(
   repoRoot: string,
+  folder: "commands" | "agents",
   warnings: string[],
-): PluginCommand[] {
-  const commandsDir = path.join(repoRoot, ".claude", "commands");
-  if (!fs.existsSync(commandsDir)) return [];
+): Array<PluginCommand | PluginAgent> {
+  const found: Array<PluginCommand | PluginAgent> = [];
+  for (const dir of [path.join(repoRoot, ".claude", folder), path.join(repoRoot, folder)]) {
+    if (!fs.existsSync(dir)) continue;
+    let entries: string[];
+    try {
+      entries = fs.readdirSync(dir);
+    } catch {
+      warnings.push(`Could not read ${rel(repoRoot, dir)}: permission denied`);
+      continue;
+    }
 
-  const commands: PluginCommand[] = [];
-  let entries: string[];
-  try {
-    entries = fs.readdirSync(commandsDir);
-  } catch {
-    warnings.push(`Could not read .claude/commands/ — permission denied`);
-    return [];
+    for (const entry of entries) {
+      if (!entry.endsWith(".md")) continue;
+      const file = path.join(dir, entry);
+      found.push({ name: entry.replace(/\.md$/, ""), path: rel(repoRoot, file), description: extractSkillDescription(file) });
+    }
   }
 
-  for (const entry of entries) {
-    if (!entry.endsWith(".md")) continue;
-    const cmdPath = path.join(commandsDir, entry);
-    const name = entry.replace(/\.md$/, "");
-    const description = firstLine(cmdPath);
-    commands.push({ name, path: rel(repoRoot, cmdPath), description });
-  }
-
-  return commands;
+  return found;
 }
 
 function scanHooks(
@@ -211,7 +215,7 @@ function scanHooks(
   }
 
   for (const entry of entries) {
-    if (!/\.(sh|js|mjs|cjs|ts)$/.test(entry)) continue;
+    if (entry !== "hooks.json" && !/\.(sh|js|mjs|cjs|ts)$/.test(entry)) continue;
     const hookPath = path.join(hooksDir, entry);
     hooks.push({
       name: entry,
@@ -361,7 +365,8 @@ export function buildPlugin(repoRoot: string, options: boolean | BuildOptions = 
 
   // Scan all harness surfaces
   const skills = scanSkills(absRoot, warnings);
-  const commands = scanCommands(absRoot, warnings);
+  const commands = scanMarkdown(absRoot, "commands", warnings);
+  const agents = scanMarkdown(absRoot, "agents", warnings);
   const hooks = scanHooks(absRoot, warnings);
   const mcpServers = scanMcp(absRoot, warnings);
 
@@ -369,11 +374,12 @@ export function buildPlugin(repoRoot: string, options: boolean | BuildOptions = 
   if (
     skills.length === 0 &&
     commands.length === 0 &&
+    agents.length === 0 &&
     hooks.length === 0 &&
     mcpServers.length === 0
   ) {
     warnings.push(
-      "No harness surfaces found (.claude/skills/, .claude/commands/, hooks/, .mcp.json). " +
+      "No harness surfaces found (skills/, commands/ and agents/, at the root or under .claude/; hooks/; .mcp.json). " +
         "Is this an agent-native repo?",
     );
   }
@@ -389,6 +395,7 @@ export function buildPlugin(repoRoot: string, options: boolean | BuildOptions = 
     repoRoot: ".",
     skills,
     commands,
+    agents,
     hooks,
     mcpServers,
     warnings,

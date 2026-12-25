@@ -18,7 +18,7 @@ Use when the user says: "build plugin", "make this a plugin", "package harness",
    ```bash
    npx -y -p github:naman10parikh/plugsmith plugsmith <path> --dry
    ```
-   Read the counts (skills, commands, agents, hooks, mcp) and the warnings. All zeros means the repo has
+   Read the counts (skills, commands, agents, hooks, mcp) and the warnings. If all counts are zero, the repo has
    no harness surfaces; say so before writing anything.
 
 3. **Write the files:**
@@ -46,7 +46,7 @@ Use when the user says: "build plugin", "make this a plugin", "package harness",
   name:     <name> @ <version>
   skills:   N
   commands: N
-  agents:   N listed in plugin.json
+  agents:   N
   hooks:    N
   mcp:      N
 
