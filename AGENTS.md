@@ -79,6 +79,7 @@ the scan found none of them.
 
 ## What not to do
 
+- Do not delete a folder you did not make. Put scratch files in a new folder from `mktemp -d`, because other sessions share `$TMPDIR`.
 - Do not overwrite a hand-written `plugin.json` or `marketplace.json` without the owner's yes (`--force`).
 - Do not write absolute or home-folder paths into any emitted file; every path is `./`-relative.
 - Do not publish, push or create repositories on anyone's behalf.

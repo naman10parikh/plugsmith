@@ -22,7 +22,7 @@ import type {
   PluginMcp,
 } from "./types.js";
 import { logBuildRun } from "./run-log.js";
-import { deriveClaudeFiles, type ClaudeMarketplaceJson, type ClaudePluginJson } from "./claude.js";
+import { deriveClaudeFiles, readJson, type ClaudeMarketplaceJson, type ClaudePluginJson } from "./claude.js";
 
 /** A repo-relative path with the `./` prefix Claude Code expects. */
 function rel(root: string, abs: string): string {
@@ -231,6 +231,25 @@ function scanHooks(
   return hooks;
 }
 
+const SECRET_NAME = /key|token|secret|passw|pwd|auth|credential|cookie/i;
+const SECRET_VALUE = /:\/\/[^\s@/]+@|\bBearer\s+\S|\b(?:sk-[\w-]{16,}|gh[pousr]_\w+|github_pat_\w+|xox[a-z]-\w+|AKIA\w{12,}|eyJ[\w-]{10,})|[?&;\s"'][\w-]*(?:key|token|secret|password|passwd)=["']?[^\s&$"']/i;
+// An absolute path (but not a Windows switch such as `/c`), or a home-folder path anywhere in the text
+const PRIVATE_PATH = /^(?:\/(?![A-Za-z]$)|[A-Za-z]:[\\/])|(?:^|[^\w.])(?:~|\/Users|\/home)\//;
+
+/**
+ * An MCP command or argument as it may appear in a public file: a path inside the repo becomes `./`-relative, any
+ * other absolute path and any value that looks like a secret is replaced. `${VAR}` references are kept.
+ */
+function publicArg(repoRoot: string, arg: string, previous = ""): string {
+  // `--flag=value`, `NAME=value` or `Header: value`
+  const [, label = "", value = arg] = (PRIVATE_PATH.test(arg) ? null : arg.match(/^(-{0,2}[\w.-]+(?:=|:(?!\/\/)\s*))([\s\S]*)$/)) ?? [];
+  const literal = value.replace(/\$\{\w+\}/g, "").trim(); // `${VAR:-default}` stays: the default may be a secret
+  const named = SECRET_NAME.test(label) || (/^-[^=]*$/.test(previous) && SECRET_NAME.test(previous) && !arg.startsWith("-"));
+  if ((named && literal && !/^(?:Bearer|Basic|token)$/i.test(literal)) || SECRET_VALUE.test(literal)) return `${label}<redacted>`;
+  if (value === repoRoot || value.startsWith(repoRoot + path.sep)) return label + rel(repoRoot, value);
+  return PRIVATE_PATH.test(value) ? `${label}<absolute path>` : arg;
+}
+
 function scanMcp(
   repoRoot: string,
   warnings: string[],
@@ -267,8 +286,10 @@ function scanMcp(
     const c = cfg as Record<string, unknown>;
     mcpServers.push({
       name,
-      command: typeof c["command"] === "string" ? c["command"] : undefined,
-      args: Array.isArray(c["args"]) ? (c["args"] as string[]) : undefined,
+      command: typeof c["command"] === "string" ? publicArg(repoRoot, c["command"]) : undefined,
+      args: Array.isArray(c["args"])
+        ? (c["args"] as unknown[]).map(String).map((a, i, all) => publicArg(repoRoot, a, all[i - 1]))
+        : undefined,
     });
   }
 
@@ -418,7 +439,7 @@ export function buildPlugin(repoRoot: string, options: boolean | BuildOptions = 
   };
 
   const outputDir = path.join(absRoot, ".claude-plugin");
-  const derived = deriveClaudeFiles(absRoot, manifest.description);
+  const derived = deriveClaudeFiles(absRoot, manifest.description, force ? null : readJson(path.join(outputDir, "plugin.json")));
   warnings.push(...derived.warnings);
   const written: string[] = [];
   const kept: string[] = [];
