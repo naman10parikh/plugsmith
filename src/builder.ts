@@ -54,12 +54,16 @@ function extractSkillDescription(skillMd: string): string {
     const frontmatter = content.match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] ?? "";
     const described = frontmatter.match(/^description:[ \t]*([^\s>|].*)$/m)?.[1]?.trim().replace(/^(["'])(.*)\1$/, "$2");
     if (described) return described;
-    for (const line of content.split("\n")) {
+    // A YAML block value (`description: >` or `|`): the indented lines below it, joined
+    const block = frontmatter.match(/^description:[ \t]*[>|][-+0-9]*[ \t]*((?:\r?\n(?:[ \t]+.*)?)*)/m)?.[1]?.replace(/\s+/g, " ").trim();
+    if (block) return block;
+    const body = content.replace(/^---\r?\n[\s\S]*?\r?\n---/, "");
+    for (const line of body.split("\n")) {
       const m = line.match(/^>\s*(.+)/);
       if (m?.[1]) return m[1].trim();
     }
     // Fallback: first non-heading non-empty line
-    for (const line of content.split("\n")) {
+    for (const line of body.split("\n")) {
       const trimmed = line.replace(/^#+\s*/, "").trim();
       if (trimmed.length > 0 && !trimmed.startsWith("#")) return trimmed;
     }

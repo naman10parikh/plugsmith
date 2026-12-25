@@ -31,7 +31,10 @@ export interface PluginCheck {
 function read(file: string, errors: string[]): Record<string, unknown> | null {
   if (!fs.existsSync(file)) return null;
   try {
-    return JSON.parse(fs.readFileSync(file, "utf-8")) as Record<string, unknown>;
+    const j: unknown = JSON.parse(fs.readFileSync(file, "utf-8"));
+    if (j && typeof j === "object" && !Array.isArray(j)) return j as Record<string, unknown>;
+    errors.push(`${path.basename(file)} must hold a JSON object`);
+    return null;
   } catch (e) {
     errors.push(`${path.basename(file)} is not valid JSON: ${e instanceof Error ? e.message : String(e)}`);
     return null;
@@ -131,8 +134,9 @@ export function validatePlugin(root: string, opts: { withClaude?: boolean } = {}
   const result: PluginCheck = { ok: errors.length === 0, errors, warnings };
   if (opts.withClaude) {
     const r = spawnSync("claude", ["plugin", "validate", root], { encoding: "utf-8", timeout: 60_000 });
-    const ran = r.error === undefined;
-    result.claude = { ran, ok: ran && r.status === 0, output: `${r.stdout ?? ""}${r.stderr ?? ""}`.trim().split("\n").slice(-12).join("\n") };
+    // Only a missing claude counts as not run; a run that timed out or was cut off is a failed check
+    const ran = (r.error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT";
+    result.claude = { ran, ok: r.error === undefined && r.status === 0, output: `${r.stdout ?? ""}${r.stderr ?? ""}`.trim().split("\n").slice(-12).join("\n") };
   }
   return result;
 }
