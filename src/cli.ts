@@ -53,6 +53,14 @@ if (positional[0] === "recall") {
   process.exit(query ? 0 : 2);
 }
 
+// A mistyped option must stop here: `--dry-run` would otherwise write files, and `--sandbox` would skip the clean room
+const OPTIONS = ["--", "--dry", "--force", "--claude", "--sandbox=e2b"];
+const unknown = args.filter((a) => a.startsWith("-") && !OPTIONS.includes(a));
+if (unknown.length > 0) {
+  console.error(`[plugsmith] unknown option: ${unknown.join(", ")} (see plugsmith --help)`);
+  process.exit(2);
+}
+
 if (positional[0] === "validate") {
   const repo = path.resolve(positional[1] ?? ".");
   const r = validatePlugin(repo, { withClaude: args.includes("--claude") });

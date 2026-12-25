@@ -32,7 +32,14 @@ const MAX_BYTES = 20 * 1024 * 1024;
 export function trackedFiles(root: string): string[] | null {
   const r = spawnSync("git", ["-C", root, "ls-files", "-z"], { encoding: "utf-8" });
   if (r.status !== 0) return null;
-  return r.stdout.split("\0").filter((f) => f && fs.existsSync(path.join(root, f)) && fs.statSync(path.join(root, f)).isFile());
+  const real = fs.realpathSync(root);
+  const tracked = r.stdout.split("\0").filter(Boolean);
+  const known = new Set(tracked.map((f) => path.join(real, f)));
+  // git tracks a symlink, not what it points to: keep a link only when its target is a tracked file too
+  return tracked.filter((f) => {
+    const abs = path.join(real, f);
+    return fs.existsSync(abs) && fs.statSync(abs).isFile() && known.has(fs.realpathSync(abs));
+  });
 }
 
 export async function validateInE2B(root: string, opts: { timeoutSec?: number } = {}): Promise<CleanRoomResult> {

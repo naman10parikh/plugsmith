@@ -64,7 +64,7 @@ export function toPluginName(raw: string): string {
   return base.replace(/[^a-z0-9._-]+/g, "-").replace(/^[^a-z0-9]+/, "").replace(/-+$/, "") || "plugin";
 }
 
-function readJson(file: string): Record<string, unknown> | null {
+export function readJson(file: string): Record<string, unknown> | null {
   try {
     return JSON.parse(fs.readFileSync(file, "utf-8")) as Record<string, unknown>;
   } catch {
@@ -114,17 +114,27 @@ const mdFiles = (dir: string): string[] =>
 const hasSkillDirs = (dir: string): boolean =>
   fs.existsSync(dir) && fs.readdirSync(dir).some((d) => fs.existsSync(path.join(dir, d, "SKILL.md")));
 
-/** Derive plugin.json and marketplace.json for `root`, with warnings for anything Claude Code would mishandle. */
-export function deriveClaudeFiles(root: string, fallbackDescription: string): {
+/**
+ * Derive plugin.json and marketplace.json for `root`, with warnings for anything Claude Code would mishandle.
+ * `own` is the plugin.json the repo keeps, if any: its name, description and author win, so the two files agree.
+ */
+export function deriveClaudeFiles(root: string, fallbackDescription: string, own: Record<string, unknown> | null = null): {
   plugin: ClaudePluginJson;
   marketplace: ClaudeMarketplaceJson;
   warnings: string[];
 } {
   const warnings: string[] = [];
   const pkg = readJson(path.join(root, "package.json"));
-  const name = toPluginName(typeof pkg?.["name"] === "string" && pkg["name"] ? pkg["name"] : path.basename(root));
-  const description = (typeof pkg?.["description"] === "string" && pkg["description"]) || fallbackDescription;
-  const who = author(pkg);
+  const ownName = own?.["name"];
+  const name =
+    typeof ownName === "string" && ID_PATTERN.test(ownName)
+      ? ownName
+      : toPluginName(typeof pkg?.["name"] === "string" && pkg["name"] ? pkg["name"] : path.basename(root));
+  const description =
+    (typeof own?.["description"] === "string" && own["description"]) ||
+    (typeof pkg?.["description"] === "string" && pkg["description"]) ||
+    fallbackDescription;
+  const who = author(own) ?? author(pkg);
   const repo = repositoryUrl(pkg);
   const homepage = isUrl(pkg?.["homepage"]) ? pkg["homepage"] : undefined;
   const license = typeof pkg?.["license"] === "string" && pkg["license"] !== "UNLICENSED" ? pkg["license"] : undefined;
@@ -171,7 +181,11 @@ export function deriveClaudeFiles(root: string, fallbackDescription: string): {
   const servers = (mcp?.["mcpServers"] ?? mcp?.["servers"] ?? {}) as Record<string, Record<string, unknown>>;
   for (const [server, cfg] of Object.entries(servers)) {
     const args = Array.isArray(cfg["args"]) ? (cfg["args"] as unknown[]).map(String) : [];
-    const relative = args.find((a) => /^\.{0,2}\/?[\w.-]+\/[\w./-]*\.(m?js|cjs|ts|py)$/.test(a) && !a.startsWith("/") && !a.includes("${"));
+    const command = typeof cfg["command"] === "string" && /^[\w.-]+\//.test(cfg["command"]) ? cfg["command"] : undefined;
+    const relative = command ?? args.find((a) =>
+      (/^\.{0,2}\/?[\w.-]+\/[\w./-]*\.(m?js|cjs|ts|py)$/.test(a) && !a.startsWith("/") && !a.includes("${")) ||
+      (/^[\w.-]+\.(m?js|cjs|ts|py)$/.test(a) && fs.existsSync(path.join(root, a))), // a bare name only when it is a file here, not a package
+    );
     if (relative) warnings.push(`.mcp.json server "${server}" runs a relative path (${relative}); a plugin user's folder differs, so use "\${CLAUDE_PLUGIN_ROOT}/${relative.replace(/^\.\//, "")}" or an npx command`);
     if (cfg["env"] && Object.keys(cfg["env"] as object).length) warnings.push(`.mcp.json server "${server}" needs environment values; say so in the README, or move it to a dev-only config`);
   }
