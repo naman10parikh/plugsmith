@@ -65,7 +65,7 @@ if (positional[0] === "validate") {
       console.log(`  clean room (E2B, ${c.files} tracked files${c.coldStartMs ? `, microVM up in ${c.coldStartMs} ms` : ""}): ${c.ok ? "passed" : "FAILED"}`);
       if (c.error) console.log(`    ${c.error}`);
       if (!c.ok && c.output) console.log(c.output.split("\n").map((l) => `    ${l}`).join("\n"));
-      process.exit(r.ok && c.ok ? 0 : 1);
+      process.exit(r.ok && (!r.claude?.ran || r.claude.ok) && c.ok ? 0 : 1);
     });
   } else {
     process.exit(r.ok && (!r.claude?.ran || r.claude.ok) ? 0 : 1);
