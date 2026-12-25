@@ -17,8 +17,10 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
+// logs/ at the package root, the same folder run-log.ts uses. This file runs from dist/src/hooks/, three levels down.
 const LOG_DIR = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
+  "..",
   "..",
   "..",
   "logs",

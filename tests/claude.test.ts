@@ -104,6 +104,33 @@ describe("validatePlugin", () => {
   });
 });
 
+describe("inventory", () => {
+  it("takes a skill's description from its frontmatter", () => {
+    const dir = repo({ "skills/one/SKILL.md": "---\nname: one\ndescription: \"Use when testing: one.\"\n---\n# one\n" });
+    expect(buildPlugin(dir, true).manifest.skills[0]?.description).toBe("Use when testing: one.");
+  });
+
+  it("lists agents, root commands/ and hooks/hooks.json, and any one of them is a harness surface", () => {
+    const files = {
+      ".claude/agents/reviewer.md": "---\nname: reviewer\ndescription: Reviews diffs.\n---\n",
+      "agents/tester.md": "---\nname: tester\ndescription: Runs tests.\n---\n",
+      "commands/deploy.md": "---\ndescription: Deploys.\n---\n",
+      "hooks/hooks.json": JSON.stringify({ hooks: { Stop: [] } }),
+    };
+    const { manifest } = buildPlugin(repo(files), true);
+    expect(manifest.agents).toEqual([
+      { name: "reviewer", path: "./.claude/agents/reviewer.md", description: "Reviews diffs." },
+      { name: "tester", path: "./agents/tester.md", description: "Runs tests." },
+    ]);
+    expect(manifest.commands).toEqual([{ name: "deploy", path: "./commands/deploy.md", description: "Deploys." }]);
+    expect(manifest.hooks).toEqual([{ name: "hooks.json", path: "./hooks/hooks.json", type: "unknown" }]);
+    for (const [file, body] of Object.entries(files)) {
+      const { warnings } = buildPlugin(repo({ [file]: body }), true).manifest;
+      expect(warnings.join("\n"), file).not.toContain("No harness surfaces found");
+    }
+  });
+});
+
 describe("keep or replace", () => {
   it("keeps an existing plugin.json unless forced, and always replaces the old catalog-format marketplace.json", () => {
     const dir = repo({

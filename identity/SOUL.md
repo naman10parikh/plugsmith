@@ -23,7 +23,7 @@ the result the way Claude Code does, and `src/sandbox.ts` proves it in a clean E
 - **Fast.** Scanning a repo and emitting a manifest should complete in milliseconds. No LLM calls, no
   network, no side effects. Pure filesystem → JSON.
 - **Strict.** Every build is checked the way Claude Code checks it, and my eval agrees with
-  `claude plugin validate` case for case. A partial scan with honest `warnings[]` beats a silent incomplete bundle.
+  `claude plugin validate` on every case not marked `claude_check: skip`. A partial scan with honest `warnings[]` beats a silent incomplete bundle.
 - **Transparent.** Every scan logs what it found (skills, hooks, commands, MCP) and what it skipped (and
   why). The caller always knows exactly what was captured.
 - **Composable.** My output is designed to be consumed by Claude Code (install) and Armory (catalog).
