@@ -22,7 +22,7 @@ import type {
   PluginMcp,
 } from "./types.js";
 import { logBuildRun } from "./run-log.js";
-import { deriveClaudeFiles, readJson, type ClaudeMarketplaceJson, type ClaudePluginJson } from "./claude.js";
+import { deriveClaudeFiles, isFile, readJson, type ClaudeMarketplaceJson, type ClaudePluginJson } from "./claude.js";
 
 /** A repo-relative path with the `./` prefix Claude Code expects. */
 function rel(root: string, abs: string): string {
@@ -50,7 +50,7 @@ function firstLine(filePath: string): string {
 /** Extract the description of a skill, command or agent: the frontmatter `description`, else a line starting with `>`, else the first line. */
 function extractSkillDescription(skillMd: string): string {
   try {
-    const content = fs.readFileSync(skillMd, "utf-8");
+    const content = fs.readFileSync(skillMd, "utf-8").replace(/^\u{FEFF}/u, "");
     const frontmatter = content.match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] ?? "";
     const described = frontmatter.match(/^description:[ \t]*([^\s>|].*)$/m)?.[1]?.trim().replace(/^(["'])(.*)\1$/, "$2");
     if (described) return described;
@@ -196,6 +196,10 @@ function scanMarkdown(
     for (const entry of entries) {
       if (!entry.endsWith(".md")) continue;
       const file = path.join(dir, entry);
+      if (!isFile(file)) {
+        warnings.push(`${rel(repoRoot, file)} is not a file (a link that leads nowhere?), so it is left out`);
+        continue;
+      }
       found.push({ name: entry.replace(/\.md$/, ""), path: rel(repoRoot, file), description: extractSkillDescription(file) });
     }
   }
@@ -231,23 +235,39 @@ function scanHooks(
   return hooks;
 }
 
-const SECRET_NAME = /key|token|secret|passw|pwd|auth|credential|cookie/i;
-const SECRET_VALUE = /:\/\/[^\s@/]+@|\bBearer\s+\S|\b(?:sk-[\w-]{16,}|gh[pousr]_\w+|github_pat_\w+|xox[a-z]-\w+|AKIA\w{12,}|eyJ[\w-]{10,})|[?&;\s"'][\w-]*(?:key|token|secret|password|passwd)=["']?[^\s&$"']/i;
-// An absolute path (but not a Windows switch such as `/c`), or a home-folder path anywhere in the text
-const PRIVATE_PATH = /^(?:\/(?![A-Za-z]$)|[A-Za-z]:[\\/])|(?:^|[^\w.])(?:~|\/Users|\/home)\//;
+const SECRET_NAME = /key|token|secret|pass|pwd|auth|bearer|cred(?:s|ential)|cookie|(?<![a-z])pat(?![a-z])/i;
+// A password or token in an address (`//ada:pw@host`, `ada:pw@tcp(host)`, `//token@host`), or a value with the look of a known key
+const SECRET_VALUE = /\/\/(?:[^\s@/:$]+|[^\s@/:]*:[^\s@/$][^\s@/]*)@|(?<![\w./:-])[\w.-]+:[^\s@/$][^\s@/]{0,300}@(?!sha256:)|\bBearer\s+[^\s$"']|\b(?:sk-[\w-]{16,}|[sr]k_(?:live|test)_\w+|gh[pousr]_\w+|github_pat_\w+|xox[a-z]-\w+|AKIA\w{12,}|eyJ[\w-]{10,})/i;
+// Nothing but `${VAR}` references (written `$` below), alone or after a scheme such as `Bearer`
+const ONLY_REFERENCES = /^(?:Bearer|Basic|token)?[\s$]*$/i;
+// Anywhere in the text: a home folder
+const HOME_PATH = /(?:^|[^\w.])(?:~|\/Users|\/home)\//;
+// Anywhere in the text: an absolute path (but not a Windows switch such as `/c`), `~name/`, a Windows drive or a share
+const ABSOLUTE_PATH = /(?:^|:-|(?:^|\s)-[A-Za-z]|[\s"'`=:,;|&(<>{[])(?:\/(?![A-Za-z](?:\s|$)|dev\/null)|~[\w.-]*[\\/]|[A-Za-z]:[\\/]|\\{2,}[\w.-])/;
+const URL_SCHEME = /(?<![\w+.-])(?!file:)[\w+.-]{2,}:\/\/(?!\/)/gi;
+
+/** Whether a secret's name is given a literal value anywhere in the text: `name=value`, `name: value`, `"name":"value"`, `--name value` or `${NAME:-value}`. */
+function givesSecret(text: string): boolean {
+  const pairs = text.matchAll(/(?<![\w./@-])([\w.-]+)([\\"']*(?:\s*:-?\s*|\s+=\s*|=)|\s+)[\\"'[]*(?:(?:Bearer|Basic|token)\s+)?(?=([^\s\\"'$&;,{}[\]]{1,8}))/gi);
+  return [...pairs].some(([, name = "", between = "", value = ""]) =>
+    SECRET_NAME.test(name) && (between.trim() !== "" || (name.startsWith("-") && !value.startsWith("-"))) && !ONLY_REFERENCES.test(value));
+}
 
 /**
  * An MCP command or argument as it may appear in a public file: a path inside the repo becomes `./`-relative, any
  * other absolute path and any value that looks like a secret is replaced. `${VAR}` references are kept.
  */
 function publicArg(repoRoot: string, arg: string, previous = ""): string {
-  // `--flag=value`, `NAME=value` or `Header: value`
-  const [, label = "", value = arg] = (PRIVATE_PATH.test(arg) ? null : arg.match(/^(-{0,2}[\w.-]+(?:=|:(?!\/\/)\s*))([\s\S]*)$/)) ?? [];
-  const literal = value.replace(/\$\{\w+\}/g, "").trim(); // `${VAR:-default}` stays: the default may be a secret
-  const named = SECRET_NAME.test(label) || (/^-[^=]*$/.test(previous) && SECRET_NAME.test(previous) && !arg.startsWith("-"));
-  if ((named && literal && !/^(?:Bearer|Basic|token)$/i.test(literal)) || SECRET_VALUE.test(literal)) return `${label}<redacted>`;
-  if (value === repoRoot || value.startsWith(repoRoot + path.sep)) return label + rel(repoRoot, value);
-  return PRIVATE_PATH.test(value) ? `${label}<absolute path>` : arg;
+  const text = arg.replace(/\$\{\w+\}/g, "$"); // `${VAR:-default}` stays: the default may be a secret
+  // What follows a flag such as `--api-key` is all value, also when it holds a `=` (as base64 does) or a `:`
+  if (/^-[^=]*$/.test(previous) && SECRET_NAME.test(previous) && !arg.startsWith("-") && !ONLY_REFERENCES.test(text)) return "<redacted>";
+  // `--flag=value`, `NAME=value` or `Header: value`, but not a URL's scheme or a Windows drive
+  const [, label = "", value = arg] = arg.match(/^(-{0,2}[\w.-]+=|-{0,2}[\w.-]{2,}:(?!\\|\/\/)\s*)([\s\S]*)$/) ?? [];
+  const named = SECRET_NAME.test(label) && !ONLY_REFERENCES.test(text.slice(label.length));
+  if (named || SECRET_VALUE.test(text) || givesSecret(text)) return `${label}<redacted>`;
+  const shown = value === repoRoot || value.startsWith(repoRoot + path.sep) ? rel(repoRoot, value) : value;
+  // The path of a URL is no path on this machine (that of `file:` is), so the scheme goes before the look for one
+  return HOME_PATH.test(shown) || ABSOLUTE_PATH.test(shown.replace(URL_SCHEME, "")) ? `${label}<absolute path>` : label + shown;
 }
 
 function scanMcp(
@@ -273,6 +293,11 @@ function scanMcp(
     return [];
   }
 
+  if (typeof parsed !== "object" || parsed === null) {
+    warnings.push(".mcp.json must hold a JSON object");
+    return [];
+  }
+
   const mcpServers: PluginMcp[] = [];
   const root = parsed as Record<string, unknown>;
 
@@ -283,12 +308,12 @@ function scanMcp(
     {};
 
   for (const [name, cfg] of Object.entries(serversMap)) {
-    const c = cfg as Record<string, unknown>;
+    const c = (cfg ?? {}) as Record<string, unknown>;
     mcpServers.push({
       name,
       command: typeof c["command"] === "string" ? publicArg(repoRoot, c["command"]) : undefined,
       args: Array.isArray(c["args"])
-        ? (c["args"] as unknown[]).map(String).map((a, i, all) => publicArg(repoRoot, a, all[i - 1]))
+        ? (c["args"] as unknown[]).map((a) => (typeof a === "object" ? "<redacted>" : String(a))).map((a, i, all) => publicArg(repoRoot, a, all[i - 1]))
         : undefined,
     });
   }
@@ -305,7 +330,7 @@ function repoName(repoRoot: string): string {
   const pkgPath = path.join(repoRoot, "package.json");
   if (fs.existsSync(pkgPath)) {
     try {
-      const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8")) as Record<string, unknown>;
+      const pkg = readJson(pkgPath) ?? {};
       if (typeof pkg["name"] === "string" && (pkg["name"] as string).length > 0) {
         return pkg["name"] as string;
       }
@@ -322,7 +347,7 @@ function repoDescription(repoRoot: string): string {
   const pkgPath = path.join(repoRoot, "package.json");
   if (fs.existsSync(pkgPath)) {
     try {
-      const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8")) as Record<string, unknown>;
+      const pkg = readJson(pkgPath) ?? {};
       if (typeof pkg["description"] === "string" && (pkg["description"] as string).length > 0) {
         return pkg["description"] as string;
       }
@@ -340,7 +365,7 @@ function repoVersion(repoRoot: string): string {
   const pkgPath = path.join(repoRoot, "package.json");
   if (fs.existsSync(pkgPath)) {
     try {
-      const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8")) as Record<string, unknown>;
+      const pkg = readJson(pkgPath) ?? {};
       if (typeof pkg["version"] === "string") return pkg["version"] as string;
     } catch {
       // Intentionally silent
@@ -445,8 +470,9 @@ export function buildPlugin(repoRoot: string, options: boolean | BuildOptions = 
   const kept: string[] = [];
 
   if (!dry) {
+    refuseLinkOut(absRoot, outputDir);
     fs.mkdirSync(outputDir, { recursive: true });
-    fs.writeFileSync(path.join(outputDir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n", "utf-8");
+    writeJson(absRoot, path.join(outputDir, "manifest.json"), manifest);
     written.push("manifest.json");
     for (const [file, body] of [["plugin.json", derived.plugin], ["marketplace.json", derived.marketplace]] as const) {
       const target = path.join(outputDir, file);
@@ -454,7 +480,7 @@ export function buildPlugin(repoRoot: string, options: boolean | BuildOptions = 
         kept.push(file);
         continue;
       }
-      fs.writeFileSync(target, JSON.stringify(body, null, 2) + "\n", "utf-8");
+      writeJson(absRoot, target, body);
       written.push(file);
     }
   }
@@ -463,6 +489,18 @@ export function buildPlugin(repoRoot: string, options: boolean | BuildOptions = 
   logBuildRun({ repoRoot: absRoot, manifest, marketplace, dry, durationMs: Date.now() - startMs });
 
   return { manifest, marketplace, claude: { plugin: derived.plugin, marketplace: derived.marketplace, written, kept }, outputDir };
+}
+
+/** Stop at a link that leads out of the repository (or nowhere): in someone else's repository it would send the write to any file of yours. */
+function refuseLinkOut(root: string, target: string): void {
+  if (!fs.lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink()) return;
+  if (fs.existsSync(target) && fs.realpathSync(target).startsWith(fs.realpathSync(root) + path.sep)) return;
+  throw new Error(`${rel(root, target)} is a link that leads out of the repository, so plugsmith does not write there`);
+}
+
+function writeJson(root: string, file: string, body: unknown): void {
+  refuseLinkOut(root, file);
+  fs.writeFileSync(file, JSON.stringify(body, null, 2) + "\n", "utf-8");
 }
 
 /** A marketplace.json in plugsmith's old catalog format (not Claude Code's) may always be replaced. */

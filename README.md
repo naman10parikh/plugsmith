@@ -160,7 +160,7 @@ optional clean room.
 
 ```bash
 pnpm test     # vitest cases: the energy-fixture build, name rules, the validator, keep-or-replace, the clean room
-pnpm eval     # 8 golden repositories; 6 are also checked against claude plugin validate when it is on PATH
+pnpm eval     # 15 golden repositories; 13 are also checked against claude plugin validate when it is on PATH
 ```
 
 Every night `.github/workflows/improve.yml` runs the tests and the golden eval against Claude Code's validator and

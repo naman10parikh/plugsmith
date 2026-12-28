@@ -64,41 +64,47 @@ export function toPluginName(raw: string): string {
   return base.replace(/[^a-z0-9._-]+/g, "-").replace(/^[^a-z0-9]+/, "").replace(/-+$/, "") || "plugin";
 }
 
+/** The object in a JSON file, or null. npm and Claude Code skip a byte order mark in package.json and plugin.json; Claude Code refuses one in hooks.json and .mcp.json, so there it gives null. */
 export function readJson(file: string): Record<string, unknown> | null {
   try {
-    return JSON.parse(fs.readFileSync(file, "utf-8")) as Record<string, unknown>;
+    const text = fs.readFileSync(file, "utf-8");
+    return JSON.parse(/(?:package|plugin)\.json$/.test(file) ? text.replace(/^\u{FEFF}/u, "") : text) as Record<string, unknown>;
   } catch {
     return null;
   }
 }
 
+/** A name without its email address, whether that stands in <>, stands bare or was cut off; an address alone leaves nothing. */
+const nameOnly = (s: string): string => s.replace(/<[^>]*(?:>|$)/g, " ").replace(/(?<!\S)\S+@\S+/g, " ").replace(/\s+/g, " ").trim();
+
 /** `author` from package.json, as a string ("Name <email> (url)") or an object. Email is left out on purpose. */
 function author(pkg: Record<string, unknown> | null): { name: string; url?: string } | undefined {
   const a = pkg?.["author"];
   if (typeof a === "string") {
-    const name = a.replace(/<[^>]*>/, "").replace(/\([^)]*\)/, "").trim();
+    const name = nameOnly(a.replace(/\([^)]*\)/, ""));
     const url = a.match(/\((https?:\/\/[^)]+)\)/)?.[1];
     return name ? { name, ...(url ? { url } : {}) } : undefined;
   }
   if (a && typeof a === "object") {
     const o = a as Record<string, unknown>;
-    if (typeof o["name"] === "string" && o["name"]) {
-      return { name: o["name"], ...(typeof o["url"] === "string" ? { url: o["url"] } : {}) };
+    const name = typeof o["name"] === "string" ? nameOnly(o["name"]) : "";
+    if (name) {
+      return { name, ...(typeof o["url"] === "string" ? { url: o["url"] } : {}) };
     }
   }
   return undefined;
 }
 
-/** package.json `repository` (string or object) as a browsable https URL. */
+/** package.json `repository` (string or object) as a browsable https URL, without a password or token that stands in it. */
 function repositoryUrl(pkg: Record<string, unknown> | null): string | undefined {
   const r = pkg?.["repository"];
   const raw = typeof r === "string" ? r : r && typeof r === "object" ? (r as Record<string, unknown>)["url"] : undefined;
   if (typeof raw !== "string" || !raw) return undefined;
   if (/^[\w.-]+\/[\w.-]+$/.test(raw)) return `https://github.com/${raw}`;
-  return raw.replace(/^git\+/, "").replace(/^git:\/\//, "https://").replace(/\.git$/, "");
+  return raw.replace(/^git\+/, "").replace(/^git:\/\//, "https://").replace(/^(https?:\/\/)[^/@]*@/, "$1").replace(/\.git$/, "");
 }
 
-function isUrl(s: unknown): s is string {
+export function isUrl(s: unknown): s is string {
   if (typeof s !== "string") return false;
   try {
     new URL(s);
@@ -108,11 +114,15 @@ function isUrl(s: unknown): s is string {
   }
 }
 
-const mdFiles = (dir: string): string[] =>
-  fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith(".md") && fs.statSync(path.join(dir, f)).isFile()).sort() : [];
+/** Whether `file` is a real file; a link that leads nowhere is not. */
+export const isFile = (file: string): boolean => fs.existsSync(file) && fs.statSync(file).isFile();
 
-const hasSkillDirs = (dir: string): boolean =>
-  fs.existsSync(dir) && fs.readdirSync(dir).some((d) => fs.existsSync(path.join(dir, d, "SKILL.md")));
+/** The names in a folder; none when it is missing or is a file (git on Windows writes a linked folder as one). */
+const namesIn = (dir: string): string[] => (fs.existsSync(dir) && !isFile(dir) ? fs.readdirSync(dir) : []);
+
+const mdFiles = (dir: string): string[] => namesIn(dir).filter((f) => f.endsWith(".md") && isFile(path.join(dir, f))).sort();
+
+const hasSkillDirs = (dir: string): boolean => namesIn(dir).some((d) => fs.existsSync(path.join(dir, d, "SKILL.md")));
 
 /**
  * Derive plugin.json and marketplace.json for `root`, with warnings for anything Claude Code would mishandle.
@@ -180,10 +190,14 @@ export function deriveClaudeFiles(root: string, fallbackDescription: string, own
   const mcp = readJson(path.join(root, ".mcp.json"));
   const servers = (mcp?.["mcpServers"] ?? mcp?.["servers"] ?? {}) as Record<string, Record<string, unknown>>;
   for (const [server, cfg] of Object.entries(servers)) {
-    const args = Array.isArray(cfg["args"]) ? (cfg["args"] as unknown[]).map(String) : [];
-    const command = typeof cfg["command"] === "string" && /^[\w.-]+\//.test(cfg["command"]) ? cfg["command"] : undefined;
+    if (!cfg || typeof cfg !== "object") {
+      warnings.push(`.mcp.json server "${server}" is not an object, so Claude Code cannot load it`);
+      continue;
+    }
+    const args = Array.isArray(cfg["args"]) ? cfg["args"].filter((a): a is string => typeof a === "string") : [];
+    const command = typeof cfg["command"] === "string" ? cfg["command"].match(/^[\w.-]+\/\S*/)?.[0] : undefined; // the path alone: what follows it may hold a key
     const relative = command ?? args.find((a) =>
-      (/^\.{0,2}\/?[\w.-]+\/[\w./-]*\.(m?js|cjs|ts|py)$/.test(a) && !a.startsWith("/") && !a.includes("${")) ||
+      (/^\.{0,2}\/?[\w.-]+\/[\w./-]*\.(m?js|cjs|ts|py)$/.test(a) && !/^[-/]/.test(a) && !a.includes("${")) ||
       (/^[\w.-]+\.(m?js|cjs|ts|py)$/.test(a) && fs.existsSync(path.join(root, a))), // a bare name only when it is a file here, not a package
     );
     if (relative) warnings.push(`.mcp.json server "${server}" runs a relative path (${relative}); a plugin user's folder differs, so use "\${CLAUDE_PLUGIN_ROOT}/${relative.replace(/^\.\//, "")}" or an npx command`);

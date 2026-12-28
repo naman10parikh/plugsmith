@@ -49,7 +49,7 @@ The main flow is `plugsmith <repo>`, then two commands inside Claude Code.
 4. [src/claude.ts](../src/claude.ts) derives `plugin.json` and `marketplace.json`. The author comes from `package.json`, without the email. With no author, the marketplace owner is written as "unknown" and a warning tells you to set one.
 5. It writes `plugin.json`, `marketplace.json` and `manifest.json` into `.claude-plugin/`. An existing `plugin.json` or `marketplace.json` is kept unless you pass `--force`. With `--dry`, nothing is written.
 6. [src/run-log.ts](../src/run-log.ts) appends a line to `logs/build-runs.jsonl`.
-7. The CLI runs [src/validate.ts](../src/validate.ts) on the result. It checks required and reserved names, `./` paths that exist, agent files ending in `.md`, skill entries that are folders, and the marketplace entry. It exits with code 1 if the plugin is invalid.
+7. The CLI runs [src/validate.ts](../src/validate.ts) on the result. It checks required and reserved names, the kind of value each known field holds, `./` paths that exist, agent files ending in `.md`, skill entries that are folders, and the marketplace entry. It exits with code 1 if the plugin is invalid.
 8. In Claude Code you run `/plugin marketplace add <owner>/<repo>`, then `/plugin install <name>@<name>`.
 
 ## Extending it

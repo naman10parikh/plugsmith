@@ -1,5 +1,5 @@
 {
-  "about": "Golden cases plugsmith must get right. Each case is a tiny repository. Built cases run plugsmith first; hand-written cases check plugin files someone wrote. 'valid' follows Claude Code's plugin and marketplace references and what claude plugin validate said on 2026-10-19 (Claude Code 2.1.304). plugsmith's static check must agree on every case, and claude must agree whenever it is on PATH, except where a case sets 'claude_check': 'skip' with the reason.",
+  "about": "Golden cases plugsmith must get right. Each case is a tiny repository. Built cases run plugsmith first; hand-written cases check plugin files someone wrote. 'valid' follows Claude Code's plugin and marketplace references and what claude plugin validate said on 2026-10-19 (Claude Code 2.1.304), for the last seven cases on 2026-12-28 (2.1.358). plugsmith's static check must agree on every case, and claude must agree whenever it is on PATH, except where a case sets 'claude_check': 'skip' with the reason.",
   "cases": [
     {
       "case": "skills at the root only",
@@ -86,6 +86,72 @@
       },
       "valid": false,
       "error": "must start with \"./\""
+    },
+    {
+      "case": "hand-written: repository copied from package.json as an object",
+      "build": false,
+      "files": {
+        ".claude-plugin/plugin.json": "{\"name\":\"kinds\",\"repository\":{\"type\":\"git\",\"url\":\"https://github.com/acme/kinds.git\"}}"
+      },
+      "valid": false,
+      "error": "repository must be a string"
+    },
+    {
+      "case": "hand-written: hooks given as a folder",
+      "build": false,
+      "files": {
+        ".claude-plugin/plugin.json": "{\"name\":\"kinds\",\"hooks\":\"./hooks/\"}",
+        "hooks/hooks.json": "{\"hooks\":{}}"
+      },
+      "valid": false,
+      "error": "must be a .json file"
+    },
+    {
+      "case": "hand-written: a marketplace entry whose author is only a name",
+      "build": false,
+      "files": {
+        ".claude-plugin/plugin.json": "{\"name\":\"kinds\",\"author\":{\"name\":\"A\"}}",
+        ".claude-plugin/marketplace.json": "{\"name\":\"kinds\",\"owner\":{\"name\":\"A\"},\"description\":\"d\",\"plugins\":[{\"name\":\"kinds\",\"source\":\"./\",\"author\":\"Ada\"}]}"
+      },
+      "valid": false,
+      "error": "author must be an object with a name"
+    },
+    {
+      "case": "hand-written: a marketplace entry with a component path without ./",
+      "build": false,
+      "files": {
+        ".claude-plugin/plugin.json": "{\"name\":\"kinds\",\"author\":{\"name\":\"A\"}}",
+        ".claude-plugin/marketplace.json": "{\"name\":\"kinds\",\"owner\":{\"name\":\"A\"},\"description\":\"d\",\"plugins\":[{\"name\":\"kinds\",\"source\":\"./\",\"skills\":[\"skills/one\"]}]}"
+      },
+      "valid": false,
+      "error": "plugins[0].skills: \"skills/one\" must start with \"./\""
+    },
+    {
+      "case": "hand-written: a source pinned to a short commit id",
+      "build": false,
+      "files": {
+        ".claude-plugin/plugin.json": "{\"name\":\"kinds\",\"author\":{\"name\":\"A\"}}",
+        ".claude-plugin/marketplace.json": "{\"name\":\"kinds\",\"owner\":{\"name\":\"A\"},\"description\":\"d\",\"plugins\":[{\"name\":\"kinds\",\"source\":{\"source\":\"github\",\"repo\":\"acme/kinds\",\"sha\":\"abc1234\"}}]}"
+      },
+      "valid": false,
+      "error": "must be a full commit SHA"
+    },
+    {
+      "case": "hand-written: a plugin.json that starts with a byte order mark",
+      "build": false,
+      "files": {
+        ".claude-plugin/plugin.json": "\ufeff{\"name\":\"kinds\",\"author\":{\"name\":\"A\"}}"
+      },
+      "valid": true
+    },
+    {
+      "case": "hand-written: an entry with strict false that needs no plugin.json",
+      "build": false,
+      "files": {
+        ".claude-plugin/marketplace.json": "{\"name\":\"kinds\",\"owner\":{\"name\":\"A\"},\"description\":\"d\",\"plugins\":[{\"name\":\"kinds\",\"source\":\"./\",\"strict\":false,\"skills\":[\"./skills/one\"]}]}",
+        "skills/one/SKILL.md": "---\nname: one\ndescription: Use when testing.\n---\n# one\n"
+      },
+      "valid": true
     }
   ]
 }

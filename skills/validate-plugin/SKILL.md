@@ -18,7 +18,8 @@ Use when the user says: "validate plugin", "check plugin.json", "lint plugin", "
    ```
    It checks: `plugin.json` exists (an old `manifest.json` alone is not enough) with a valid, non-reserved
    `name`; every component path starts with `./`, stays inside the plugin and exists; `agents` entries are
-   `.md` files and `skills` entries are folders; `marketplace.json` has `name`, `owner.name` and plugin
+   `.md` files and `skills` entries are folders; every known field holds the kind of value Claude Code takes
+   (`repository` is a string, `keywords` a list); `marketplace.json` has `name`, `owner.name` and plugin
    entries with a valid `name` and a `./` source.
 
 2. **Ground truth.** Add `--claude` to also run Claude Code's own `claude plugin validate` (read-only):

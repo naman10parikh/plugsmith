@@ -17,7 +17,7 @@ Claude Code on every golden case except those marked `claude_check: skip`), and 
 | CLI | `npx -y -p github:naman10parikh/plugsmith plugsmith <repo> [--dry] [--force]` | Writes plugin.json, marketplace.json and the manifest.json inventory; keeps existing files without `--force` |
 | CLI | `plugsmith validate <repo> [--claude] [--sandbox=e2b]` | Errors and warnings; `--claude` adds Claude Code's own verdict, `--sandbox=e2b` a clean-room run |
 | CLI | `plugsmith recall "<query>"` | The best matching sections of plugsmith's memory, skills and personas |
-| MCP | `plugsmith-mcp` tools `build_plugin`, `validate_plugin`, `validate_manifest` | The same over JSON-RPC on stdio |
+| MCP | `plugsmith-mcp` tools `build_plugin`, `validate_plugin`, `validate_manifest` | The same over JSON-RPC on stdio; an argument it does not know is refused |
 | Skills | `skills/build-plugin`, `skills/validate-plugin`, `skills/plugin-doctor` | Build, check, diagnose |
 | Sub-agents | `.claude/agents/manifest-reviewer.md`, `.claude/agents/plugin-packager.md` | A reviewer that reports; a packager that fixes and proves |
 | Hook | `hooks/plugin-guard.mjs` (PostToolUse on Write, Edit, MultiEdit) | Tells the agent when an edited plugin file would not load |

@@ -73,10 +73,11 @@ if (positional[0] === "validate") {
       console.log(`  clean room (E2B, ${c.files} tracked files${c.coldStartMs ? `, microVM up in ${c.coldStartMs} ms` : ""}): ${c.ok ? "passed" : "FAILED"}`);
       if (c.error) console.log(`    ${c.error}`);
       if (!c.ok && c.output) console.log(c.output.split("\n").map((l) => `    ${l}`).join("\n"));
-      process.exit(r.ok && (!r.claude?.ran || r.claude.ok) && c.ok ? 0 : 1);
+      const status = r.ok && (!r.claude?.ran || r.claude.ok) && c.ok ? 0 : 1;
+      process.stdout.write("", () => process.exit(status)); // e2b may keep the process open, so leave, but only once all of this is sent
     });
   } else {
-    process.exit(r.ok && (!r.claude?.ran || r.claude.ok) ? 0 : 1);
+    process.exitCode = r.ok && (!r.claude?.ran || r.claude.ok) ? 0 : 1; // not process.exit(): that cuts off a long list on its way through a pipe
   }
 } else {
   const repoRoot = path.resolve(positional[0] ?? ".");
@@ -103,7 +104,7 @@ if (positional[0] === "validate") {
     if (!args.includes("--dry")) {
       const check = validatePlugin(repoRoot);
       console.log(`\n[plugsmith] check: ${check.ok ? "valid" : "INVALID"}${check.errors.length ? `\n  ✗ ${check.errors.join("\n  ✗ ")}` : ""}`);
-      if (!check.ok) process.exit(1);
+      if (!check.ok) process.exitCode = 1;
     }
   } catch (err) {
     console.error("[plugsmith] error:", err instanceof Error ? err.message : String(err));
