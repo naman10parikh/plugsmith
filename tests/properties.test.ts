@@ -1,4 +1,4 @@
-/** Three rules that hold for every input, each tried on 1,200 inputs from a small seeded generator. A rule that breaks prints the input; SEED=7 tries others. */
+/** Rules that hold for every input, each tried on 1,200 inputs from a small seeded generator. A rule that breaks prints the input; SEED=7 tries others. */
 import { afterAll, expect, it, vi } from "vitest";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -72,8 +72,8 @@ it("rule 2: a request gets one answer under its own id, a notification none, any
       [value, [null, -32600]], [{ id, method: typeof value === "string" ? 5 : value }, [null, -32600]], [{ id: pick([null, true, [], {}]), method: "ping" }, [null, -32600]],
       [{ method: pick(["notifications/cancelled", "tools/call", odd()]), params: value }, []], [{ id, method: pick(["ping", "tools/list", "initialize"]), params: value }, [id, "result"]],
       [{ id, method: pick(["toString", "__proto__", "x".repeat(99_000), `${odd()}?`]), params: value }, [id, -32601]], [{ id, method: "tools/call" }, [id, -32601]], [call(id, pick([value, "constructor", odd()])), [id, -32601]],
-      [call(id, "build_plugin", pick([{ repo_root: repo, dry: "true" }, { repo_root: repo, dry_run: true }, { repoRoot: repo }, { repo_root: 5 }, "x", [repo], { [`${odd()}?`]: null }])), [id, -32602]],
-      [call(id, "build_plugin", { repo_root: repo, dry: true, force: null }), [id, "result"]], [call(id, "validate_plugin", { repo_root: odd() }), [id, "result"]],
+      [call(id, "build_plugin", pick([{ repo_root: repo, dry: "true" }, { repo_root: repo, dry_run: true }, { repoRoot: repo }, { repo_root: 5 }, { repo_root: "" }, "x", [repo], { [`${odd()}?`]: null }])), [id, -32602]],
+      [call(id, "build_plugin", { repo_root: repo, dry: true, force: null }), [id, "result"]], [call(id, "validate_plugin", { repo_root: `${odd()}?` }), [id, "result"]],
       [call(id, "validate_manifest", { manifest_path: file }), [id, typeof value === "object" && value !== null ? "result" : -32003]],
     ]);
     const line = JSON.stringify(message);
@@ -106,6 +106,7 @@ it("rule 3: a manifest where a known field holds the wrong kind of value is neve
   const errorsFor = (file: string, body: object): string[] => (fs.writeFileSync(path.join(dir, ".claude-plugin", file), JSON.stringify(body)), validatePlugin(dir).errors);
   const market = (plugins: object[]): string[] => errorsFor("marketplace.json", { name: "demo", owner: { name: "Ada" }, plugins: plugins.map((p, i) => ({ ...p, name: `p${i}`, source: "./" })) });
   fs.mkdirSync(path.join(dir, ".claude-plugin"), { recursive: true });
+  fs.rmSync(path.join(dir, ".mcp.json"), { force: true }); // rule 1 left its odd servers there
   for (let i = 0; i < 200; i++) {
     const { good, bad, field } = make(plugin);
     expect(errorsFor("plugin.json", { ...good, name: "demo" }), `Input: ${JSON.stringify(good)}`).toEqual([]);
@@ -116,4 +117,43 @@ it("rule 3: a manifest where a known field holds the wrong kind of value is neve
   expect(market(entries.map((e) => e.good))).toEqual([]);
   const errors = new Set(market(entries.map((e) => e.bad)).map((e) => e.replace(/ must be [\s\S]*/, "")));
   entries.forEach(({ bad, field }, i) => expect(errors.has(`marketplace.json: plugins[${i}].${field}`), `Input: ${field} in ${JSON.stringify(bad)}`).toBe(true));
+});
+
+it("rule 4: no email address, user name, password or token in package.json or in a kept plugin.json gets into the three public files", () => {
+  const kit = path.join(dir, "kit");
+  const written = (): string => ["plugin.json", "marketplace.json", "manifest.json"].map((f) => fs.readFileSync(path.join(kit, ".claude-plugin", f), "utf-8")).join();
+  for (let i = 0; i < RUNS; i++) {
+    const [user, secret] = [`Zq${chars(6, "abcXYZ019")}`, `qZ${chars(6, "abcXYZ019")}${pick(["", ":", "@", "=", "%40"])}${chars(3, "xyz")}`];
+    const mail = `${user}@example.com`;
+    const address = pick([`https://${user}:${secret}@h.example/a/kit`, `https://${secret}@h.example/a/kit`, `HTTPS://${user}:${secret}@h.example/a/kit#readme`, `https://h.example/a/kit`, `mailto:${mail}`]);
+    const repository = pick([`git+https://${user}:${secret}@h.example/a/kit.git`, `https://x-access-token:${secret}@h.example/a/kit`, `ssh://${user}:${secret.replace("@", "")}@h.example:2222/a/kit.git`, "git@h.example:a/kit.git", "git+ssh://git@h.example/a/kit.git"]);
+    const author = pick<unknown>([mail, `Ada <${mail}> (${address})`, { name: "Ada", email: mail, url: address }, { name: `Ada (${mail})`, url: mail }, { name: mail, url: address }]);
+    const pkg = { name: "kit", author, homepage: pick([address, mail, undefined]), repository: int(2) ? repository : { type: "git", url: repository } };
+    fs.rmSync(kit, { recursive: true, force: true });
+    fs.mkdirSync(path.join(kit, ".claude-plugin"), { recursive: true });
+    fs.writeFileSync(path.join(kit, "package.json"), JSON.stringify(pkg));
+    const { plugin } = buildPlugin(kit).claude;
+    for (const part of [user, secret, mail]) expect(written().includes(part), `${part} shows. Input: ${JSON.stringify(pkg)}`).toBe(false);
+    expect(plugin.repository, `Input: ${JSON.stringify(pkg)}`).toBe("https://h.example/a/kit");
+  }
+});
+
+it("rule 5: a build changes no file that a person wrote, unless force is set, and a dry run changes none at all", () => {
+  const kit = path.join(dir, "kept");
+  const names = ["plugin.json", "marketplace.json", "manifest.json"];
+  for (let i = 0; i < RUNS; i++) {
+    const own = pick([{}, { name: "mine" }, { manifest_version: 3, name: "mine" }, { name: "mine", owner: { name: "Ada" }, plugins: [] }, [], 5, null].map((v) => JSON.stringify(v)).concat("", "{ not json", "# mine"));
+    const before = new Map(names.filter(() => int(2)).map((n) => [n, int(4) ? own : `${own} `]));
+    fs.rmSync(kit, { recursive: true, force: true });
+    fs.mkdirSync(path.join(kit, ".claude-plugin"), { recursive: true });
+    const file = (n: string): string => path.join(kit, ".claude-plugin", n);
+    for (const [n, body] of before) fs.writeFileSync(file(n), body);
+    const dry = int(3) === 0;
+    const { written, kept } = buildPlugin(kit, { dry }).claude;
+    const input = `Input: ${JSON.stringify([...before])}, dry ${dry}`;
+    for (const [n, body] of before) expect(fs.readFileSync(file(n), "utf-8"), input).toBe(body);
+    if (dry) expect(fs.readdirSync(path.join(kit, ".claude-plugin")).length, input).toBe(before.size);
+    else expect([written.sort(), kept.sort()], input).toEqual([names.filter((n) => !before.has(n)).sort(), [...before.keys()].sort()]);
+    if (!dry) expect(buildPlugin(kit).claude.written.includes("manifest.json"), input).toBe(!before.has("manifest.json")); // its own inventory is replaced
+  }
 });

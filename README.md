@@ -152,7 +152,7 @@ Rules it follows, from Claude Code's plugin and marketplace references:
   `agent-skills` and `github` are reserved
 
 An existing `plugin.json` or `marketplace.json` is kept unless you pass `--force` (the old plugsmith catalog
-format is always replaced). Warnings name what would break for a stranger: an MCP server on a relative path,
+format is always replaced). So is a `manifest.json` that plugsmith did not write. Warnings name what would break for a stranger: an MCP server on a relative path,
 hooks that live only in `.claude/settings.json`, a missing author. No LLM calls; the only network use is the
 optional clean room.
 

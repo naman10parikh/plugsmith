@@ -60,3 +60,16 @@ it("keeps an address whose password is a reference", () => {
   fs.writeFileSync(path.join(dir, ".mcp.json"), JSON.stringify({ mcpServers: { db: { command: "npx", args } } }));
   expect(buildPlugin(dir, true).manifest.mcpServers[0]?.args).toEqual(args);
 });
+
+it("keeps a key out that starts with -, stands percent-encoded or is very long, and leaves the flag after a flag", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "plugsmith-"));
+  const args = [
+    ["--api-key", "-hunter2xY"], ["--token", "--Hunter2/hunter2"], ["--config", "%7B%22apiKey%22%3A%22hunter2%22%7D"], ["https://h.example/mcp?config=%7B%22token%22%3A%22hunter2%22%7D"],
+    ["https://h.example/mcp?dir=%2FUsers%2Flovelace%2Fdata"], [`ada:${"hunter2".repeat(60)}@tcp(db:3306)/app`],
+  ];
+  const plain = ["--no-auth", "--port", "80", "--token", "-y", "--api-key", "--file=x", "img:tag@sha256:0abc", "%E0%A4%A", "50%"];
+  fs.writeFileSync(path.join(dir, ".mcp.json"), JSON.stringify({ mcpServers: Object.fromEntries([...args, plain].map((a, i) => [`s${i}`, { command: "npx", args: a }])) }));
+  const servers = buildPlugin(dir, true).manifest.mcpServers;
+  expect(JSON.stringify(servers)).not.toMatch(/hunter2|lovelace/i);
+  expect(servers.at(-1)?.args).toEqual(plain);
+});

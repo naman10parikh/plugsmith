@@ -3,30 +3,47 @@
   "name": "plugsmith",
   "version": "0.1.0",
   "description": "Turn any repository into a Claude Code plugin and marketplace.",
-  "emittedAt": "2026-10-20T04:16:06.345Z",
+  "emittedAt": "2026-12-28T21:05:09.115Z",
   "repoRoot": ".",
   "skills": [
     {
       "name": "build-plugin",
       "path": "./skills/build-plugin",
-      "description": "---",
+      "description": "Turn a repository into a Claude Code plugin with a one-plugin marketplace, by scanning its skills, commands, agents, hooks and .mcp.json and writing .claude-plugin/plugin.json and marketplace.json. Use when asked to package a repo as a plugin, make it installable with /plugin, or refresh a plugin.json after adding skills or agents.",
       "triggers": []
     },
     {
       "name": "plugin-doctor",
       "path": "./skills/plugin-doctor",
-      "description": "---",
+      "description": "Diagnose why a Claude Code plugin does not load or loads only partly (missing agents, commands that vanished, an MCP server that will not start, hooks that never fire) and give one fix per finding. Use when /plugin shows errors, when a component of an installed plugin is missing, or before shipping a plugin built by hand.",
       "triggers": []
     },
     {
       "name": "validate-plugin",
       "path": "./skills/validate-plugin",
-      "description": "---",
+      "description": "Check a repository's .claude-plugin/plugin.json and marketplace.json the way Claude Code does, and optionally with the real `claude plugin validate`, locally or in a clean E2B microVM that sees only the files git tracks. Use after building or editing a plugin, before telling anyone to install it, or when /plugin reports an error.",
       "triggers": []
     }
   ],
   "commands": [],
+  "agents": [
+    {
+      "name": "manifest-reviewer",
+      "path": "./.claude/agents/manifest-reviewer.md",
+      "description": "Review a repository's emitted Claude Code plugin files (.claude-plugin/plugin.json and marketplace.json, plus plugsmith's manifest.json inventory) for correctness and install-readiness, and return a pass, warn or fail verdict. Use after a build-plugin run, before telling anyone to install a plugin, or when the plugin's warnings need triage. Reports only; never edits."
+    },
+    {
+      "name": "plugin-packager",
+      "path": "./.claude/agents/plugin-packager.md",
+      "description": "Turns a repository into an installable Claude Code plugin end to end: builds plugin.json and marketplace.json with plugsmith, fixes what would break for a stranger (unlisted agents, relative MCP paths, hooks outside hooks/hooks.json), and proves it with claude plugin validate and an E2B clean room. Use when someone wants their repo installable with /plugin, or a plugin works on their machine but not for others."
+    }
+  ],
   "hooks": [
+    {
+      "name": "hooks.json",
+      "path": "./hooks/hooks.json",
+      "type": "unknown"
+    },
     {
       "name": "plugin-guard.mjs",
       "path": "./hooks/plugin-guard.mjs",

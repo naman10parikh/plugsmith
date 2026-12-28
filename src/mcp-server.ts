@@ -21,8 +21,12 @@ import { appendRunLog } from "./run-log.js";
 // JSON-RPC helpers
 // ---------------------------------------------------------------------------
 
-function send(obj: unknown): void {
-  process.stdout.write(JSON.stringify(obj) + "\n");
+/** The id of the request in hand, as it was written: JSON.parse rounds a whole number above 2^53, and the client would wait for its answer forever. */
+let writtenId: string | null = null;
+
+function send(obj: { id: unknown; [key: string]: unknown }): void {
+  const text = JSON.stringify(obj);
+  process.stdout.write((writtenId !== null && typeof obj.id === "number" ? text.replace(`"id":${obj.id}`, () => `"id":${writtenId}`) : text) + "\n");
 }
 
 function ok(id: unknown, result: unknown): void {
@@ -170,7 +174,7 @@ const TOOLS = [
   {
     name: "build_plugin",
     description:
-      "Turn a repo into a Claude Code plugin: scan its skills, commands, agents, hooks and .mcp.json and write .claude-plugin/plugin.json, a one-plugin marketplace.json and plugsmith's manifest.json inventory. An existing plugin.json or marketplace.json is kept unless force is true.",
+      "Turn a repo into a Claude Code plugin: scan its skills, commands, agents, hooks and .mcp.json and write .claude-plugin/plugin.json, a one-plugin marketplace.json and plugsmith's manifest.json inventory. An existing plugin.json or marketplace.json, or a manifest.json that plugsmith did not write, is kept unless force is true.",
     inputSchema: {
       type: "object",
       properties: {
@@ -184,7 +188,7 @@ const TOOLS = [
         },
         force: {
           type: "boolean",
-          description: "If true, replace an existing plugin.json and marketplace.json.",
+          description: "If true, replace the existing files.",
         },
       },
       additionalProperties: false,
@@ -229,6 +233,7 @@ function argumentError(tool: (typeof TOOLS)[number], args: object): string | nul
     const type = known.get(key)?.type;
     if (!type) return `unknown argument "${key}"; ${tool.name} takes ${[...known.keys()].join(", ")}`;
     if (value !== null && typeof value !== type) return `${key} must be a ${type}`; // null means not given
+    if (value === "") return `${key} is empty`; // it would mean the folder the server runs in
   }
   return null;
 }
@@ -255,6 +260,7 @@ function handleLine(line: string): void {
     err(null, -32600, "Invalid Request");
     return;
   }
+  writtenId = Number.isInteger(id) && !Number.isSafeInteger(id) ? ([...trimmed.matchAll(/"id"\s*:\s*(-?\d+)\s*[,}]/g)].find((m) => Number(m[1]) === id)?.[1] ?? null) : null;
   const p = (params ?? {}) as Record<string, unknown>;
   if (id === undefined) return; // a notification: nothing to answer
 
