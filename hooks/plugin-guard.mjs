@@ -21,7 +21,9 @@ if (!m || !existsSync(file)) process.exit(0);
 const pluginRoot = m[1];
 
 try {
-  JSON.parse(readFileSync(file, "utf8"));
+  const text = readFileSync(file, "utf8");
+  // Claude Code skips a byte order mark in plugin.json and marketplace.json, and refuses one in the other two
+  JSON.parse(norm.includes("/.claude-plugin/") ? text.replace(/^\u{FEFF}/u, "") : text);
 } catch (err) {
   process.stderr.write(`plugsmith: ${file} is not valid JSON, so Claude Code cannot load it: ${err.message}\n`);
   process.exit(2);

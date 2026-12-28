@@ -8,10 +8,9 @@
  *   - validate_manifest — parse + field-check plugsmith's inventory (manifest.json)
  *
  * Protocol: JSON-RPC 2.0 over stdin/stdout (MCP stdio transport).
- * Zero external deps — uses only node:fs, node:readline, and the existing builder.
+ * Zero external deps — uses only node:fs, node:path, and the existing builder.
  */
 
-import * as readline from "node:readline";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { buildPlugin } from "./builder.js";
@@ -133,6 +132,10 @@ function handleValidateManifest(
     err(id, -32003, "manifest.json is not valid JSON");
     return;
   }
+  if (typeof parsed !== "object" || parsed === null) {
+    err(id, -32003, "manifest.json must hold a JSON object");
+    return;
+  }
 
   const missing = REQUIRED_FIELDS.filter((f) => !(f in parsed));
   const issues: string[] = [];
@@ -184,6 +187,7 @@ const TOOLS = [
           description: "If true, replace an existing plugin.json and marketplace.json.",
         },
       },
+      additionalProperties: false,
     },
   },
   {
@@ -196,6 +200,7 @@ const TOOLS = [
         repo_root: { type: "string", description: "Path to the repo. Defaults to cwd." },
         with_claude: { type: "boolean", description: "Also run `claude plugin validate` when it is on PATH." },
       },
+      additionalProperties: false,
     },
   },
   {
@@ -211,31 +216,47 @@ const TOOLS = [
             "Path to manifest.json. Defaults to <cwd>/.claude-plugin/manifest.json.",
         },
       },
+      additionalProperties: false,
     },
   },
 ];
+
+/** What is wrong with a tool's arguments, if anything. A mistyped `dry` or `repo_root` must stop here: the build would write files otherwise, maybe in another folder. */
+function argumentError(tool: (typeof TOOLS)[number], args: object): string | null {
+  if (typeof args !== "object" || Array.isArray(args)) return "arguments must be an object";
+  const known = new Map<string, { type: string }>(Object.entries(tool.inputSchema.properties));
+  for (const [key, value] of Object.entries(args)) {
+    const type = known.get(key)?.type;
+    if (!type) return `unknown argument "${key}"; ${tool.name} takes ${[...known.keys()].join(", ")}`;
+    if (value !== null && typeof value !== type) return `${key} must be a ${type}`; // null means not given
+  }
+  return null;
+}
 
 // ---------------------------------------------------------------------------
 // Main — stdio JSON-RPC loop
 // ---------------------------------------------------------------------------
 
-const rl = readline.createInterface({ input: process.stdin });
-
-rl.on("line", (line) => {
+function handleLine(line: string): void {
   const trimmed = line.trim();
   if (!trimmed) return;
 
-  let msg: Record<string, unknown>;
+  let msg: Record<string, unknown> | null;
   try {
-    msg = JSON.parse(trimmed) as Record<string, unknown>;
+    msg = JSON.parse(trimmed) as Record<string, unknown> | null;
   } catch {
-    send({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
+    err(null, -32700, "Parse error");
     return;
   }
 
-  const { id, method, params } = msg;
+  // An id is a string or a number; a message without one is a notification
+  const { id, method, params } = msg ?? {};
+  if (typeof method !== "string" || !(id === undefined || typeof id === "string" || Number.isFinite(id))) {
+    err(null, -32600, "Invalid Request");
+    return;
+  }
   const p = (params ?? {}) as Record<string, unknown>;
-  if (id === undefined || id === null) return; // a notification: nothing to answer
+  if (id === undefined) return; // a notification: nothing to answer
 
   switch (method) {
     case "initialize":
@@ -251,16 +272,24 @@ rl.on("line", (line) => {
       break;
 
     case "tools/call": {
-      const toolName = p["name"] as string | undefined;
+      const toolName = p["name"];
       const toolArgs = (p["arguments"] ?? {}) as Record<string, unknown>;
-      if (toolName === "build_plugin") {
-        handleBuildPlugin(id, toolArgs);
-      } else if (toolName === "validate_plugin") {
-        handleValidatePlugin(id, toolArgs);
-      } else if (toolName === "validate_manifest") {
-        handleValidateManifest(id, toolArgs);
-      } else {
-        err(id, -32601, `Unknown tool: ${String(toolName)}`);
+      const tool = TOOLS.find((t) => t.name === toolName);
+      const wrong = tool && argumentError(tool, toolArgs);
+      try {
+        if (!tool) {
+          err(id, -32601, `Unknown tool: ${typeof toolName === "string" ? toolName : JSON.stringify(toolName)}`);
+        } else if (wrong) {
+          err(id, -32602, wrong);
+        } else if (toolName === "build_plugin") {
+          handleBuildPlugin(id, toolArgs);
+        } else if (toolName === "validate_plugin") {
+          handleValidatePlugin(id, toolArgs);
+        } else {
+          handleValidateManifest(id, toolArgs);
+        }
+      } catch (e) {
+        toolResult(id, { error: e instanceof Error ? e.message : String(e) }, true);
       }
       break;
     }
@@ -270,6 +299,17 @@ rl.on("line", (line) => {
       break;
 
     default:
-      err(id, -32601, `Method not found: ${String(method)}`);
+      err(id, -32601, `Method not found: ${method}`);
   }
+}
+
+// Only "\n" ends a message. node:readline also ends a line at U+2028 and U+2029, which a JSON string may hold as they are
+let rest = "";
+process.stdin.setEncoding("utf-8");
+process.stdin.on("data", (chunk: string) => {
+  const lines = chunk.split("\n");
+  lines[0] = rest + lines[0];
+  rest = lines.pop() ?? "";
+  lines.forEach(handleLine);
 });
+process.stdin.on("end", () => handleLine(rest));
