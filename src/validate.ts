@@ -3,14 +3,15 @@
  *
  * Check a repository's .claude-plugin/plugin.json and marketplace.json the way Claude Code would, without
  * Claude Code: required fields, plugin and marketplace names, `./` component paths that exist inside the
- * plugin, agent files ending in .md, skill entries that are folders, and a one-plugin marketplace entry.
+ * plugin, agent files ending in .md, skill entries that are folders, a one-plugin marketplace entry, and the hooks
+ * and MCP servers that load with the plugin.
  * With `withClaude`, it also runs the real `claude plugin validate` (read-only) and reports its verdict.
  */
 
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { spawnSync } from "node:child_process";
-import { ID_PATTERN, RESERVED_MARKETPLACE_NAMES, isUrl, reservedPluginName } from "./claude.js";
+import { ID_PATTERN, RESERVED_MARKETPLACE_NAMES, isFile, isUrl, reservedPluginName } from "./claude.js";
 
 /** The top-level plugin.json keys Claude Code documents. Kept current by scripts/field-drift.mjs. */
 export const KNOWN_PLUGIN_FIELDS = [
@@ -65,6 +66,8 @@ function isSourceObject(src: unknown): boolean {
   if (typeof src !== "object" || src === null) return false;
   const o = src as Record<string, unknown>;
   const fields = SOURCE_FIELDS.get(o["source"] as string);
+  const registry = o["source"] === "npm" ? o["registry"] : undefined;
+  if (registry !== undefined && !(isUrl(registry) && /^https?:/i.test(registry))) return false;
   return fields !== undefined && fields.every((f) => typeof o[f] === "string" && o[f] !== "") && ["ref", "version"].every((f) => o[f] === undefined || isText(o[f]));
 }
 
@@ -76,10 +79,20 @@ export interface PluginCheck {
   claude?: { ran: boolean; ok: boolean; output: string };
 }
 
-function read(file: string, errors: string[]): Record<string, unknown> | null {
+/** `warnings` is given for plugin.json and marketplace.json, where Claude Code skips a byte order mark; it refuses one in the hooks and MCP files. */
+function read(file: string, errors: string[], warnings?: string[]): Record<string, unknown> | null {
   if (!fs.existsSync(file)) return null;
   try {
-    const j: unknown = JSON.parse(fs.readFileSync(file, "utf-8").replace(/^\u{FEFF}/u, "")); // Claude Code skips a byte order mark too
+    let text = fs.readFileSync(file, "utf-8");
+    if (text.startsWith("\u{FEFF}")) {
+      if (!warnings) {
+        errors.push(`${path.basename(file)} starts with a byte order mark, which Claude Code refuses here: save it as UTF-8 without one`);
+        return null;
+      }
+      warnings.push(`${path.basename(file)} starts with a byte order mark: Claude Code loads it, but the public plugin directory refuses it`);
+      text = text.slice(1);
+    }
+    const j: unknown = JSON.parse(text);
     if (j && typeof j === "object" && !Array.isArray(j)) return j as Record<string, unknown>;
     errors.push(`${path.basename(file)} must hold a JSON object`);
     return null;
@@ -122,8 +135,90 @@ function checkPaths(root: string | null, key: string, value: unknown, errors: st
   }
 }
 
-/** Every component path of a plugin.json or of a marketplace entry. */
-function checkComponents(root: string | null, o: Record<string, unknown>): string[] {
+/** What a hook of each type must hold, as text. */
+const HOOK_FIELDS = new Map([["command", ["command"]], ["prompt", ["prompt"]], ["agent", ["prompt"]], ["http", ["url"]], ["mcp_tool", ["server", "tool"]]]);
+
+/** What is wrong with one hook, if anything. */
+function hookFault(h: unknown): string | null {
+  const fields = isObject(h) ? HOOK_FIELDS.get(h["type"] as string) : undefined;
+  if (!isObject(h) || !fields) return `needs a type: ${[...HOOK_FIELDS.keys()].join(", ")}`;
+  const missing = fields.find((f) => !isText(h[f]) || (f === "url" && !isUrl(h[f])));
+  if (missing) return `needs ${missing} as ${missing === "url" ? "a URL" : "a string"}`;
+  return h["timeout"] === undefined || (typeof h["timeout"] === "number" && h["timeout"] > 0) ? null : "needs a timeout above 0, as a number";
+}
+
+/** Claude Code skips a hook it cannot read, but refuses the plugin when that is a PreToolUse or PermissionRequest hook: it may be a guard. */
+function checkHooks(where: string, events: Record<string, unknown>, errors: string[], warnings: string[]): void {
+  for (const [event, groups] of Object.entries(events)) {
+    const guards = event === "PreToolUse" || event === "PermissionRequest";
+    const say = (at: string, fault: string): void => void (guards ? errors : warnings).push(`${where}: ${event}${at} ${fault}${guards ? "" : "; Claude Code skips it, so this hook never runs"}`);
+    if (!Array.isArray(groups)) {
+      say("", "must be a list");
+      continue;
+    }
+    groups.forEach((g: unknown, i) => {
+      if (!isObject(g) || !Array.isArray(g["hooks"])) return say(`[${i}]`, 'must be an object with a "hooks" list');
+      if (g["matcher"] !== undefined && !isText(g["matcher"])) say(`[${i}]`, "needs its matcher as a string");
+      g["hooks"].forEach((h: unknown, j) => {
+        const fault = hookFault(h);
+        if (fault) say(`[${i}].hooks[${j}]`, fault);
+      });
+    });
+  }
+}
+
+const isTextMap = (v: unknown): boolean => v === undefined || (isObject(v) && Object.values(v).every(isText));
+
+/** What is wrong with one MCP server, if anything: Claude Code drops such a server when the plugin loads. */
+function serverFault(s: unknown): string | null {
+  if (!isObject(s)) return "must be an object";
+  const type = s["type"] ?? "stdio";
+  if (s["timeout"] !== undefined && typeof s["timeout"] !== "number") return "needs its timeout as a number";
+  if (type === "stdio") {
+    if (s["type"] === undefined && s["command"] === undefined && s["url"] !== undefined) return 'has a url but no type: set "type" to "http", "sse" or "ws"';
+    if (!isText(s["command"]) || s["command"] === "") return "needs a command";
+    if (s["args"] !== undefined && !KINDS["a list of strings"](s["args"])) return "needs its args as a list of strings";
+    return isTextMap(s["env"]) ? null : "needs its env as an object of strings";
+  }
+  if (!["http", "sse", "ws", "streamable-http"].includes(type as string)) return "has a type a plugin cannot use (stdio, http, sse or ws)";
+  if (!isText(s["url"]) || !(s["url"].includes("${") || isUrl(s["url"]))) return "needs a full url";
+  return isTextMap(s["headers"]) ? null : "needs its headers as an object of strings";
+}
+
+function checkServers(where: string, servers: Record<string, unknown>, errors: string[]): void {
+  for (const [name, server] of Object.entries(servers)) {
+    const fault = serverFault(server);
+    if (fault) errors.push(`${where}: server "${name}" ${fault}`);
+  }
+}
+
+/** The hooks and MCP servers themselves: inline, in the .json files a key names, and in the two files that load without a key. */
+function checkConfig(root: string | null, o: Record<string, unknown>, errors: string[], warnings: string[]): void {
+  const inline = (key: string): Array<Record<string, unknown>> => [o[key]].flat().filter(isObject);
+  const files = (key: string, byDefault: string): string[] =>
+    root === null ? [] : [...new Set([byDefault, ...[o[key]].flat().filter(isText).filter((p) => p.startsWith("./") && p.endsWith(".json") && !climbs(p)).map((p) => path.posix.normalize(p))])].filter((p) => isFile(path.join(root, p)));
+
+  for (const events of inline("hooks")) checkHooks("hooks", events, errors, warnings);
+  for (const file of files("hooks", "hooks/hooks.json")) {
+    const j = read(path.join(root ?? "", file), errors);
+    if (!j) continue;
+    const modules = Array.isArray(j["modules"]) ? j["modules"] : [];
+    for (const m of modules.filter(isText)) if (!isFile(path.join(root ?? "", path.dirname(file), m))) errors.push(`${file}: module not found: ${m}`);
+    if (j["hooks"] === undefined && modules.length > 0) continue;
+    if (isObject(j["hooks"])) checkHooks(file, j["hooks"], errors, warnings);
+    else errors.push(`${file} needs a top-level "hooks" object, as in settings.json`);
+  }
+  for (const servers of inline("mcpServers")) checkServers("mcpServers", servers, errors);
+  for (const file of files("mcpServers", ".mcp.json")) {
+    const j = read(path.join(root ?? "", file), errors);
+    const servers = j?.["mcpServers"] ?? j; // the servers may also stand at the top, without the mcpServers key
+    if (isObject(servers)) checkServers(file, servers, errors);
+    else if (j && !Array.isArray(servers)) errors.push(`${file}: mcpServers must be an object`);
+  }
+}
+
+/** Every component path of a plugin.json or of a marketplace entry, and the hooks and MCP servers behind them. */
+function checkComponents(root: string | null, o: Record<string, unknown>, warnings: string[]): string[] {
   const errors: string[] = [];
   for (const key of ["skills", "commands", "agents", "hooks", "mcpServers", "lspServers", "outputStyles", "workflows", "types"]) checkPaths(root, key, o[key], errors);
   const experimental = o["experimental"] as Record<string, unknown> | null | undefined;
@@ -137,6 +232,7 @@ function checkComponents(root: string | null, o: Record<string, unknown>): strin
       else checkPaths(root, "commands", c["source"], errors);
     }
   }
+  checkConfig(root, o, errors, warnings);
   return errors;
 }
 
@@ -145,8 +241,8 @@ export function validatePlugin(root: string, opts: { withClaude?: boolean } = {}
   const errors: string[] = [];
   const warnings: string[] = [];
   const dir = path.join(root, ".claude-plugin");
-  const plugin = read(path.join(dir, "plugin.json"), errors);
-  const market = read(path.join(dir, "marketplace.json"), errors);
+  const plugin = read(path.join(dir, "plugin.json"), errors, warnings);
+  const market = read(path.join(dir, "marketplace.json"), errors, warnings);
 
   // A marketplace needs no plugin.json at its own root when its plugins live elsewhere (./plugins/x, another repo) or say everything in their entry (strict: false)
   const listed = market?.["plugins"];
@@ -166,7 +262,7 @@ export function validatePlugin(root: string, opts: { withClaude?: boolean } = {}
       if (reserved === "error") errors.push(`plugin.json: name "${name}" is reserved: it passes as one of Anthropic's own`);
       if (reserved === "warning") warnings.push(`plugin.json: name "${name}" reads as one of Anthropic's own`);
     }
-    errors.push(...checkKinds(plugin, PLUGIN_KINDS).map((e) => `plugin.json: ${e}`), ...checkComponents(root, plugin));
+    errors.push(...checkKinds(plugin, PLUGIN_KINDS).map((e) => `plugin.json: ${e}`), ...checkComponents(root, plugin, warnings));
     if (plugin["author"] === undefined) warnings.push("plugin.json: no author");
     for (const key of Object.keys(plugin)) {
       if (!KNOWN_PLUGIN_FIELDS.includes(key)) warnings.push(`plugin.json: unknown field '${key}'; Claude Code ignores it`);
@@ -193,7 +289,7 @@ export function validatePlugin(root: string, opts: { withClaude?: boolean } = {}
       const pluginRoot = (market["metadata"] as Record<string, unknown> | null | undefined)?.["pluginRoot"];
       const bareNames = typeof pluginRoot === "string" && !path.isAbsolute(pluginRoot) && !pluginRoot.split("/").includes("..");
       plugins.forEach((p: Record<string, unknown>, i: number) => {
-        if (isObject(p)) errors.push(...[...checkKinds(p, ENTRY_KINDS), ...checkComponents(null, p)].map((e) => `marketplace.json: plugins[${i}].${e}`));
+        if (isObject(p)) errors.push(...[...checkKinds(p, ENTRY_KINDS), ...checkComponents(null, p, warnings)].map((e) => `marketplace.json: plugins[${i}].${e}`));
         const pn = p?.["name"];
         if (typeof pn !== "string" || !ID_PATTERN.test(pn)) errors.push(`marketplace.json: plugins[${i}].name is missing or not a valid id`);
         else if (seen.has(pn)) errors.push(`marketplace.json: duplicate plugin name "${pn}"`);

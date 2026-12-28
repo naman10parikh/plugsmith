@@ -93,3 +93,11 @@ it("sends a long answer whole when the input closes right after the request", ()
   expect(answers[0]?.error?.message.endsWith(method)).toBe(true);
   expect(status).toBe(0);
 });
+
+it("refuses an empty repo_root, which would mean its own folder, and answers under an id above 2^53 as it was written", () => {
+  expect(ask(call(1, "build_plugin", { repo_root: "" })).short).toEqual([[1, -32602]]);
+  expect(fs.existsSync(path.join(dir, ".claude-plugin"))).toBe(false);
+  const input = '{"jsonrpc":"2.0","id":9007199254740993,"method":"ping"}\n{"params":{"id":1},"id":-12345678901234567890,"method":"nope"}\n{"id":7,"method":"ping"}\n';
+  const { stdout } = spawnSync(process.execPath, [path.join(dir, "dist", "src", "mcp-server.js")], { cwd: dir, input, encoding: "utf-8" });
+  expect(stdout.split("\n").map((l) => l.match(/"id":([^,]*),/)?.[1])).toEqual(["9007199254740993", "-12345678901234567890", "7", undefined]);
+});

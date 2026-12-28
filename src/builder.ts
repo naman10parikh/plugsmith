@@ -5,7 +5,7 @@
  *   plugin.json       the manifest Claude Code reads (derived in claude.ts)
  *   marketplace.json  a one-plugin marketplace, so `/plugin marketplace add <owner>/<repo>` works
  *   manifest.json     plugsmith's inventory of every surface, for catalogs (Claude Code ignores it)
- * An existing plugin.json or marketplace.json is kept unless `force` is set.
+ * An existing plugin.json or marketplace.json, and a manifest.json that plugsmith did not write, is kept unless `force` is set.
  *
  * No LLM calls, no network. Paths in the output are relative to the repo, never absolute.
  */
@@ -236,8 +236,8 @@ function scanHooks(
 }
 
 const SECRET_NAME = /key|token|secret|pass|pwd|auth|bearer|cred(?:s|ential)|cookie|(?<![a-z])pat(?![a-z])/i;
-// A password or token in an address (`//ada:pw@host`, `ada:pw@tcp(host)`, `//token@host`), or a value with the look of a known key
-const SECRET_VALUE = /\/\/(?:[^\s@/:$]+|[^\s@/:]*:[^\s@/$][^\s@/]*)@|(?<![\w./:-])[\w.-]+:[^\s@/$][^\s@/]{0,300}@(?!sha256:)|\bBearer\s+[^\s$"']|\b(?:sk-[\w-]{16,}|[sr]k_(?:live|test)_\w+|gh[pousr]_\w+|github_pat_\w+|xox[a-z]-\w+|AKIA\w{12,}|eyJ[\w-]{10,})/i;
+// A password or token in an address (`//ada:pw@host`, `//token@host`), or a value with the look of a known key
+const SECRET_VALUE = /\/\/(?:[^\s@/:$]+|[^\s@/:]*:[^\s@/$][^\s@/]*)@|\bBearer\s+[^\s$"']|\b(?:sk-[\w-]{16,}|[sr]k_(?:live|test)_\w+|gh[pousr]_\w+|github_pat_\w+|xox[a-z]-\w+|AKIA\w{12,}|eyJ[\w-]{10,})/i;
 // Nothing but `${VAR}` references (written `$` below), alone or after a scheme such as `Bearer`
 const ONLY_REFERENCES = /^(?:Bearer|Basic|token)?[\s$]*$/i;
 // Anywhere in the text: a home folder
@@ -245,6 +245,24 @@ const HOME_PATH = /(?:^|[^\w.])(?:~|\/Users|\/home)\//;
 // Anywhere in the text: an absolute path (but not a Windows switch such as `/c`), `~name/`, a Windows drive or a share
 const ABSOLUTE_PATH = /(?:^|:-|(?:^|\s)-[A-Za-z]|[\s"'`=:,;|&(<>{[])(?:\/(?![A-Za-z](?:\s|$)|dev\/null)|~[\w.-]*[\\/]|[A-Za-z]:[\\/]|\\{2,}[\w.-])/;
 const URL_SCHEME = /(?<![\w+.-])(?!file:)[\w+.-]{2,}:\/\/(?!\/)/gi;
+
+/** Whether a text holds a name and password before an `@`, as in `ada:pw@tcp(host)`; `image:tag@sha256:...` is none. Read piece by piece, so a long text stays quick. */
+function namesPassword(text: string): boolean {
+  const parts = text.split(/(?<=[\s@/])/);
+  return parts.some((part, i) =>
+    part.endsWith("@") && !parts[i + 1]?.startsWith("sha256:") && /(?<![\w./:-])[\w.-]+:[^\s@/$]/.test((parts[i - 1]?.slice(-1) ?? "") + part));
+}
+
+/** A text with its percent-encoding undone, as a server reads it; a piece that is no UTF-8 stays. */
+function decoded(text: string): string {
+  return text.replace(/(?:%[0-9a-f]{2})+/gi, (codes) => {
+    try {
+      return decodeURIComponent(codes);
+    } catch {
+      return codes; // Intentionally silent: not percent-encoded text
+    }
+  });
+}
 
 /** Whether a secret's name is given a literal value anywhere in the text: `name=value`, `name: value`, `"name":"value"`, `--name value` or `${NAME:-value}`. */
 function givesSecret(text: string): boolean {
@@ -260,14 +278,15 @@ function givesSecret(text: string): boolean {
 function publicArg(repoRoot: string, arg: string, previous = ""): string {
   const text = arg.replace(/\$\{\w+\}/g, "$"); // `${VAR:-default}` stays: the default may be a secret
   // What follows a flag such as `--api-key` is all value, also when it holds a `=` (as base64 does) or a `:`
-  if (/^-[^=]*$/.test(previous) && SECRET_NAME.test(previous) && !arg.startsWith("-") && !ONLY_REFERENCES.test(text)) return "<redacted>";
+  const isFlag = /^(?:-[a-z]*|-[A-Z]|--[a-z][a-z0-9-]*)(?:=|$)/.test(arg); // a key may start with `-` too
+  if (/^-[^=]*$/.test(previous) && SECRET_NAME.test(previous) && !isFlag && !ONLY_REFERENCES.test(text)) return "<redacted>";
   // `--flag=value`, `NAME=value` or `Header: value`, but not a URL's scheme or a Windows drive
   const [, label = "", value = arg] = arg.match(/^(-{0,2}[\w.-]+=|-{0,2}[\w.-]{2,}:(?!\\|\/\/)\s*)([\s\S]*)$/) ?? [];
   const named = SECRET_NAME.test(label) && !ONLY_REFERENCES.test(text.slice(label.length));
-  if (named || SECRET_VALUE.test(text) || givesSecret(text)) return `${label}<redacted>`;
+  if (named || [text, decoded(text)].some((t) => SECRET_VALUE.test(t) || namesPassword(t) || givesSecret(t))) return `${label}<redacted>`;
   const shown = value === repoRoot || value.startsWith(repoRoot + path.sep) ? rel(repoRoot, value) : value;
   // The path of a URL is no path on this machine (that of `file:` is), so the scheme goes before the look for one
-  return HOME_PATH.test(shown) || ABSOLUTE_PATH.test(shown.replace(URL_SCHEME, "")) ? `${label}<absolute path>` : label + shown;
+  return HOME_PATH.test(decoded(shown)) || ABSOLUTE_PATH.test(shown.replace(URL_SCHEME, "")) ? `${label}<absolute path>` : label + shown;
 }
 
 function scanMcp(
@@ -472,8 +491,13 @@ export function buildPlugin(repoRoot: string, options: boolean | BuildOptions = 
   if (!dry) {
     refuseLinkOut(absRoot, outputDir);
     fs.mkdirSync(outputDir, { recursive: true });
-    writeJson(absRoot, path.join(outputDir, "manifest.json"), manifest);
-    written.push("manifest.json");
+    const inventory = path.join(outputDir, "manifest.json");
+    refuseLinkOut(absRoot, inventory);
+    if (fs.existsSync(inventory) && !force && !isPlugsmithInventory(inventory)) kept.push("manifest.json");
+    else {
+      writeJson(absRoot, inventory, manifest);
+      written.push("manifest.json");
+    }
     for (const [file, body] of [["plugin.json", derived.plugin], ["marketplace.json", derived.marketplace]] as const) {
       const target = path.join(outputDir, file);
       if (fs.existsSync(target) && !force && !isPlugsmithLegacy(target)) {
@@ -501,6 +525,12 @@ function refuseLinkOut(root: string, target: string): void {
 function writeJson(root: string, file: string, body: unknown): void {
   refuseLinkOut(root, file);
   fs.writeFileSync(file, JSON.stringify(body, null, 2) + "\n", "utf-8");
+}
+
+/** A manifest.json that plugsmith wrote may always be replaced; one that a person wrote may not. */
+function isPlugsmithInventory(file: string): boolean {
+  const j = readJson(file);
+  return typeof j === "object" && j !== null && "schemaVersion" in j && "emittedAt" in j;
 }
 
 /** A marketplace.json in plugsmith's old catalog format (not Claude Code's) may always be replaced. */

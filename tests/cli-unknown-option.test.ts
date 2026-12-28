@@ -40,6 +40,10 @@ describe("plugsmith with an unknown option", () => {
       expect(build.status).toBe(2);
       expect(build.stderr).toContain("--dry-run");
 
+      // An empty name would mean this folder, and a second folder would go unread
+      for (const words of [[""], ["validate", ""], [dir, dir], ["validate", dir, "/nowhere"]]) expect(run(...words).status, words.join(" ")).toBe(2);
+      expect(fs.existsSync(path.join(dir, "built"))).toBe(false);
+
       expect(run("validate", dir, "--sandbox").status).toBe(2);
       expect(run("validate", dir, "--sandbox=e2b").status).toBe(0);
     } finally {

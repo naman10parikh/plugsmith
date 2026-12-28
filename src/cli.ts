@@ -22,7 +22,8 @@ const HELP = `plugsmith ${version} — turn any repository into a Claude Code pl
 
 Usage:
   plugsmith [repo] [--dry] [--force]     write .claude-plugin/plugin.json, marketplace.json and manifest.json
-                                         (an existing plugin.json or marketplace.json is kept without --force)
+                                         (an existing plugin.json or marketplace.json, or a manifest.json
+                                         that plugsmith did not write, is kept without --force)
   plugsmith validate [repo] [--claude] [--sandbox=e2b]
                                          check plugin.json and marketplace.json the way Claude Code does;
                                          --claude also runs the real \`claude plugin validate\`;
@@ -58,6 +59,13 @@ const OPTIONS = ["--", "--dry", "--force", "--claude", "--sandbox=e2b"];
 const unknown = args.filter((a) => a.startsWith("-") && !OPTIONS.includes(a));
 if (unknown.length > 0) {
   console.error(`[plugsmith] unknown option: ${unknown.join(", ")} (see plugsmith --help)`);
+  process.exit(2);
+}
+
+// An empty name (an unset shell variable) would mean this folder, and a second folder would go unread
+const folders = positional[0] === "validate" ? positional.slice(1) : positional;
+if (folders.length > 1 || folders[0] === "") {
+  console.error(`[plugsmith] ${folders[0] === "" ? "the folder name is empty" : `one folder at a time, not ${folders.length}: ${folders.join(", ")}`} (see plugsmith --help)`);
   process.exit(2);
 }
 

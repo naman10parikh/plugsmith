@@ -83,3 +83,17 @@ it("writes no email and no token from package.json into the public files", () =>
     expect(marketplace.owner.name).toBe(author === authors[0] ? "unknown" : "Ada");
   }
 });
+
+it("writes every usual form of repository as a web address", () => {
+  const forms = { "git@github.com:ada/kit.git": "github.com", "github:ada/kit": "github.com", "gitlab:ada/kit": "gitlab.com", "ssh://git@h.example:22/ada/kit.git": "h.example", "git+ssh://git@h.example/ada/kit.git": "h.example", "ada/kit": "github.com", "git://h.example/ada/kit.git": "h.example" };
+  for (const [repository, host] of Object.entries(forms)) {
+    expect(buildPlugin(repo({ "package.json": JSON.stringify({ name: "odd-kit", repository }) }).dir, true).claude.plugin.repository, repository).toBe(`https://${host}/ada/kit`);
+  }
+});
+
+it("has its own manifest.json list what this repository holds", () => {
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  // Without the build time, and in one order on every machine
+  const content = (manifest: unknown): unknown => JSON.parse(JSON.stringify(manifest), (key, value: unknown) => (key === "emittedAt" ? undefined : Array.isArray(value) ? value.map((v) => JSON.stringify(v)).sort() : value));
+  expect(content(JSON.parse(fs.readFileSync(path.join(root, ".claude-plugin", "manifest.json"), "utf-8")))).toEqual(content(buildPlugin(root, true).manifest));
+});

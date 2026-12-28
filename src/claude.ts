@@ -77,23 +77,32 @@ export function readJson(file: string): Record<string, unknown> | null {
 /** A name without its email address, whether that stands in <>, stands bare or was cut off; an address alone leaves nothing. */
 const nameOnly = (s: string): string => s.replace(/<[^>]*(?:>|$)/g, " ").replace(/(?<!\S)\S+@\S+/g, " ").replace(/\s+/g, " ").trim();
 
+/** An address without the user name, password or token that stands in it. */
+const openUrl = (url: string): string => url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#]*@/i, "$1");
+
+/** Whether an address is an email address, which stays out of the public files. */
+const isEmail = (url: string): boolean => /^(?:mailto:|[^/]*@)/i.test(url);
+
 /** `author` from package.json, as a string ("Name <email> (url)") or an object. Email is left out on purpose. */
 function author(pkg: Record<string, unknown> | null): { name: string; url?: string } | undefined {
   const a = pkg?.["author"];
   if (typeof a === "string") {
     const name = nameOnly(a.replace(/\([^)]*\)/, ""));
     const url = a.match(/\((https?:\/\/[^)]+)\)/)?.[1];
-    return name ? { name, ...(url ? { url } : {}) } : undefined;
+    return name ? { name, ...(url ? { url: openUrl(url) } : {}) } : undefined;
   }
   if (a && typeof a === "object") {
     const o = a as Record<string, unknown>;
     const name = typeof o["name"] === "string" ? nameOnly(o["name"]) : "";
     if (name) {
-      return { name, ...(typeof o["url"] === "string" ? { url: o["url"] } : {}) };
+      return { name, ...(typeof o["url"] === "string" && !isEmail(o["url"]) ? { url: openUrl(o["url"]) } : {}) };
     }
   }
   return undefined;
 }
+
+/** npm's short names for a host, as in `github:ada/kit`. */
+const SHORT_HOSTS: Record<string, string> = { github: "github.com", gitlab: "gitlab.com", bitbucket: "bitbucket.org", gist: "gist.github.com" };
 
 /** package.json `repository` (string or object) as a browsable https URL, without a password or token that stands in it. */
 function repositoryUrl(pkg: Record<string, unknown> | null): string | undefined {
@@ -101,7 +110,13 @@ function repositoryUrl(pkg: Record<string, unknown> | null): string | undefined 
   const raw = typeof r === "string" ? r : r && typeof r === "object" ? (r as Record<string, unknown>)["url"] : undefined;
   if (typeof raw !== "string" || !raw) return undefined;
   if (/^[\w.-]+\/[\w.-]+$/.test(raw)) return `https://github.com/${raw}`;
-  return raw.replace(/^git\+/, "").replace(/^git:\/\//, "https://").replace(/^(https?:\/\/)[^/@]*@/, "$1").replace(/\.git$/, "");
+  return openUrl(
+    raw
+      .replace(/^git\+/, "")
+      .replace(/^git:\/\//, "https://")
+      .replace(/^(github|gitlab|bitbucket|gist):(?!\/\/)/, (_, host: string) => `https://${SHORT_HOSTS[host]}/`)
+      .replace(/^(?:ssh:\/\/)?[^/]*@([\w.-]+)(?::\d+(?=\/))?[:/]/, "https://$1/"), // git@host:ada/kit.git and ssh://git@host/ada/kit.git
+  ).replace(/\.git$/, "");
 }
 
 export function isUrl(s: unknown): s is string {
@@ -146,7 +161,7 @@ export function deriveClaudeFiles(root: string, fallbackDescription: string, own
     fallbackDescription;
   const who = author(own) ?? author(pkg);
   const repo = repositoryUrl(pkg);
-  const homepage = isUrl(pkg?.["homepage"]) ? pkg["homepage"] : undefined;
+  const homepage = isUrl(pkg?.["homepage"]) && !isEmail(pkg["homepage"]) ? openUrl(pkg["homepage"]) : undefined;
   const license = typeof pkg?.["license"] === "string" && pkg["license"] !== "UNLICENSED" ? pkg["license"] : undefined;
   const keywords = Array.isArray(pkg?.["keywords"]) ? (pkg["keywords"] as unknown[]).filter((k): k is string => typeof k === "string") : undefined;
 
