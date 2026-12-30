@@ -235,9 +235,11 @@ function scanHooks(
   return hooks;
 }
 
-const SECRET_NAME = /key|token|secret|pass|pwd|auth|bearer|cred(?:s|ential)|cookie|(?<![a-z])pat(?![a-z])/i;
+const SECRET_NAME = /key|token|secret|pass|pwd|auth|bearer|cred(?:s|ential)|cookie|signature|(?<![a-z])(?:pat|sig)(?![a-z])/i;
 // A password or token in an address (`//ada:pw@host`, `//token@host`), or a value with the look of a known key
 const SECRET_VALUE = /\/\/(?:[^\s@/:$]+|[^\s@/:]*:[^\s@/$][^\s@/]*)@|\bBearer\s+[^\s$"']|\b(?:sk-[\w-]{16,}|[sr]k_(?:live|test)_\w+|gh[pousr]_\w+|github_pat_\w+|xox[a-z]-\w+|AKIA\w{12,}|eyJ[\w-]{10,})/i;
+// A key with no name beside it, as in the path of an address: 20 or more letters and digits mixed, or a UUID. A digest or a commit is none
+const KEY_SHAPE = /(?<![a-z0-9#@]|sha256:)(?=[a-z]*\d)(?=\d*[a-z])[a-z0-9]{20,}|(?<![\w-])[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![\w-])/i;
 // Nothing but `${VAR}` references (written `$` below), alone or after a scheme such as `Bearer`
 const ONLY_REFERENCES = /^(?:Bearer|Basic|token)?[\s$]*$/i;
 // Anywhere in the text: a home folder
@@ -280,11 +282,13 @@ function publicArg(repoRoot: string, arg: string, previous = ""): string {
   // What follows a flag such as `--api-key` is all value, also when it holds a `=` (as base64 does) or a `:`
   const isFlag = /^(?:-[a-z]*|-[A-Z]|--[a-z][a-z0-9-]*)(?:=|$)/.test(arg); // a key may start with `-` too
   if (/^-[^=]*$/.test(previous) && SECRET_NAME.test(previous) && !isFlag && !ONLY_REFERENCES.test(text)) return "<redacted>";
+  if (/^(?:-u|--user(?:name)?)$/.test(previous) && /^[^\s:/]+:(?!\d+$)[^\s$]/.test(text)) return "<redacted>"; // `-u ada:password`, but not `-u 1000:1000`
   // `--flag=value`, `NAME=value` or `Header: value`, but not a URL's scheme or a Windows drive
   const [, label = "", value = arg] = arg.match(/^(-{0,2}[\w.-]+=|-{0,2}[\w.-]{2,}:(?!\\|\/\/)\s*)([\s\S]*)$/) ?? [];
   const named = SECRET_NAME.test(label) && !ONLY_REFERENCES.test(text.slice(label.length));
   if (named || [text, decoded(text)].some((t) => SECRET_VALUE.test(t) || namesPassword(t) || givesSecret(t))) return `${label}<redacted>`;
   const shown = value === repoRoot || value.startsWith(repoRoot + path.sep) ? rel(repoRoot, value) : value;
+  if (KEY_SHAPE.test(decoded(shown.replace(/\$\{\w+\}/g, "$")))) return `${label}<redacted>`; // on what is shown: the repo's own folder may look like a key
   // The path of a URL is no path on this machine (that of `file:` is), so the scheme goes before the look for one
   return HOME_PATH.test(decoded(shown)) || ABSOLUTE_PATH.test(shown.replace(URL_SCHEME, "")) ? `${label}<absolute path>` : label + shown;
 }
