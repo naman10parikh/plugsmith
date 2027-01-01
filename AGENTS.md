@@ -14,13 +14,13 @@ Claude Code on every golden case except those marked `claude_check: skip`), and 
 
 | Surface | Call | What it returns |
 | ------- | ---- | --------------- |
-| CLI | `npx -y -p github:naman10parikh/plugsmith plugsmith <repo> [--dry] [--force]` | Writes plugin.json, marketplace.json and the manifest.json inventory; keeps existing files without `--force` |
+| CLI | `npx -y -p github:naman10parikh/plugsmith plugsmith <repo> [--dry] [--force]` | Writes plugin.json, marketplace.json and the manifest.json inventory; without `--force` it replaces only its own inventory |
 | CLI | `plugsmith validate <repo> [--claude] [--sandbox=e2b]` | Errors and warnings; `--claude` adds Claude Code's own verdict, `--sandbox=e2b` a clean-room run |
 | CLI | `plugsmith recall "<query>"` | The best matching sections of plugsmith's memory, skills and personas |
 | MCP | `plugsmith-mcp` tools `build_plugin`, `validate_plugin`, `validate_manifest` | The same over JSON-RPC on stdio; an argument it does not know is refused |
 | Skills | `skills/build-plugin`, `skills/validate-plugin`, `skills/plugin-doctor` | Build, check, diagnose |
 | Sub-agents | `.claude/agents/manifest-reviewer.md`, `.claude/agents/plugin-packager.md` | A reviewer that reports; a packager that fixes and proves |
-| Hook | `hooks/plugin-guard.mjs` (PostToolUse on Write, Edit, MultiEdit) | Tells the agent when an edited plugin file would not load |
+| Hook | `hooks/plugin-guard.mjs` (PostToolUse on Write, Edit, MultiEdit) | Tells the agent when an edited plugin file would not load. Without `dist/` (a plugin install, or before `pnpm build`) it sees only broken JSON: run `plugsmith validate` |
 
 `--sandbox=e2b` needs `E2B_API_KEY` in the environment and the optional `e2b` package (installed with plugsmith).
 
@@ -62,10 +62,10 @@ dsip.json        the self-improvement contract
 | Surface | Path pattern | Where it lands in plugin.json |
 |---|---|---|
 | Skills | `skills/*/SKILL.md`, `.claude/skills/*/SKILL.md` | `skills/` loads by default; `.claude/skills/` is added under `skills` |
-| Agents | `.claude/agents/*.md`, `agents/*.md` | listed one by one under `agents` (the key replaces `agents/`) |
-| Commands | `.claude/commands/*.md`, `commands/` | under `commands` (the key replaces `commands/`) |
+| Agents | `.claude/agents/*.md`, `agents/*.md` | listed one by one under `agents` (it replaces `agents/`, which alone needs no key) |
+| Commands | `.claude/commands/*.md`, `commands/` | under `commands` (it replaces `commands/`, which alone needs no key) |
 | Hooks | `hooks/hooks.json` | loads by default; warned when hooks live only in `.claude/settings.json` |
-| MCP servers | `.mcp.json` | loads by default; warned when a server runs a relative path or needs secrets |
+| MCP servers | `.mcp.json` | loads by default; warned when a server runs a relative path or has an `env` block. Look for secrets in `headers` and `args` yourself |
 
 `manifest.json` lists every surface in this table, plus the scripts in `hooks/`. The "No harness surfaces found" warning means
 the scan found none of them.
